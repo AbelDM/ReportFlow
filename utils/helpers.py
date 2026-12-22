@@ -15,7 +15,23 @@ from utils.version import APP_VERSION
 
 APP_NAME = "ReportFlow"
 APP_AUTHOR = "Abel Daza"
+APP_AUTHOR_PHONE = "+51 994447715"
 APP_USER_MODEL_ID = "abeldaza.reportflow.1"
+
+SPANISH_MONTHS: tuple[str, ...] = (
+    "Enero",
+    "Febrero",
+    "Marzo",
+    "Abril",
+    "Mayo",
+    "Junio",
+    "Julio",
+    "Agosto",
+    "Septiembre",
+    "Octubre",
+    "Noviembre",
+    "Diciembre",
+)
 
 _URL_SCHEME_RE = re.compile(r"^(https?|ftp|mailto|file)://", re.IGNORECASE)
 _WWW_RE = re.compile(r"^www\.", re.IGNORECASE)
@@ -262,3 +278,37 @@ def truncate_text(text: str | None, max_length: int = 58) -> str:
     if len(cleaned) <= max_length:
         return cleaned
     return cleaned[: max_length - 1].rstrip() + "…"
+
+
+def infer_months_and_year(activities: list[dict]) -> tuple[str, str]:
+    """Calcula el mes o meses reportados en español y el año según las actividades."""
+    ym_pairs: set[tuple[int, int]] = set()
+    for act in activities:
+        raw = (act.get("activity_date") or "").strip()
+        try:
+            dt = datetime.strptime(raw, "%Y-%m-%d")
+            ym_pairs.add((dt.year, dt.month))
+        except ValueError:
+            continue
+
+    if not ym_pairs:
+        today = date.today()
+        return SPANISH_MONTHS[today.month - 1], str(today.year)
+
+    sorted_pairs = sorted(ym_pairs)
+    years = sorted({y for y, _m in sorted_pairs})
+    month_nums = []
+    for _y, m in sorted_pairs:
+        if m not in month_nums:
+            month_nums.append(m)
+
+    month_names = [SPANISH_MONTHS[m - 1] for m in month_nums]
+    if len(month_names) == 1:
+        months_str = month_names[0]
+    elif len(month_names) == 2:
+        months_str = f"{month_names[0]} y {month_names[1]}"
+    else:
+        months_str = ", ".join(month_names[:-1]) + f" y {month_names[-1]}"
+
+    year_str = str(years[0]) if len(years) == 1 else f"{years[0]} - {years[-1]}"
+    return months_str, year_str

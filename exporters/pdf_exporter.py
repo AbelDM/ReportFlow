@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from reportlab.lib import colors
-from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
+from reportlab.lib.enums import TA_CENTER
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import cm
@@ -23,7 +23,6 @@ from utils.helpers import (
 )
 
 NAVY = colors.HexColor("#1E3A5F")
-SKY = colors.HexColor("#38BDF8")
 SKY_LIGHT = colors.HexColor("#BAE6FD")
 ALT_ROW = colors.HexColor("#F4F6F9")
 TOTAL_BG = colors.HexColor("#E2E8F0")
@@ -58,7 +57,7 @@ class _NumberedCanvas(canvas.Canvas):
         self.setFont("Helvetica", 8.5)
         self.setFillColor(TEXT_MUTED)
         page_w = self._pagesize[0]
-        text = f"{APP_NAME}  |  Autor: {self._author_name}  |  Página {self._pageNumber} de {page_count}"
+        text = f"{APP_NAME}  |  Responsable: {self._author_name}  |  Página {self._pageNumber} de {page_count}"
         self.drawRightString(page_w - 1.5 * cm, 0.85 * cm, text)
         self.restoreState()
 
@@ -68,12 +67,17 @@ def export_activities_to_pdf(
     output_path: str | Path,
     metadata: dict[str, Any],
 ) -> Path:
-    """Genera un informe PDF horizontal con resumen por categoría e hipervínculos clicables."""
+    """Genera un informe PDF horizontal: Datos generales -> Detalle -> Resumen Ejecutivo."""
     dest = Path(output_path)
     dest.parent.mkdir(parents=True, exist_ok=True)
 
-    author_name = metadata.get("author_name", "Abel Daza")
     report_title = metadata.get("report_title", "Informe de Actividades")
+    project_name = metadata.get("project_name", "Todos los proyectos")
+    author_name = metadata.get("author_name", "Abel Daza")
+    author_role = (metadata.get("author_role") or "—").strip() or "—"
+    reported_months = metadata.get("reported_months", "—")
+    report_date = metadata.get("report_date", metadata.get("generated_at", ""))
+    report_year = metadata.get("report_year", "")
 
     doc = SimpleDocTemplate(
         str(dest),
@@ -151,18 +155,10 @@ def export_activities_to_pdf(
         parent=header_style,
         alignment=TA_CENTER,
     )
-    meta_label_style = ParagraphStyle(
-        "RFMetaLabel",
-        parent=cell_bold,
-        fontSize=9,
-    )
-    meta_val_style = ParagraphStyle(
-        "RFMetaVal",
-        parent=cell_style,
-        fontSize=9,
-    )
+    meta_label_style = ParagraphStyle("RFMetaLabel", parent=cell_bold, fontSize=9)
+    meta_val_style = ParagraphStyle("RFMetaVal", parent=cell_style, fontSize=9)
 
-    usable_w = landscape(A4)[0] - 3.0 * cm  # ~26.7 cm
+    usable_w = landscape(A4)[0] - 3.0 * cm
     story: list[Any] = []
 
     # 1. Encabezado institucional
@@ -179,107 +175,46 @@ def export_activities_to_pdf(
                 ("BACKGROUND", (0, 0), (-1, -1), NAVY),
                 ("LEFTPADDING", (0, 0), (-1, -1), 14),
                 ("RIGHTPADDING", (0, 0), (-1, -1), 14),
-                ("TOPPADDING", (0, 0), (-1, -1), 12),
-                ("BOTTOMPADDING", (0, 0), (-1, -1), 12),
+                ("TOPPADDING", (0, 0), (-1, -1), 11),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 11),
             ]
         )
     )
     story.append(banner_tbl)
 
-    # Tabla de metadatos
-    meta_rows = [
-        [
-            Paragraph("Alcance:", meta_label_style),
-            Paragraph(escape(str(metadata.get("scope", "Todas las carpetas y proyectos"))), meta_val_style),
-            Paragraph("Fecha de generación:", meta_label_style),
-            Paragraph(escape(str(metadata.get("generated_at", ""))), meta_val_style),
-        ],
-        [
-            Paragraph("Rango de fechas:", meta_label_style),
-            Paragraph(escape(str(metadata.get("date_range", "Todas las fechas"))), meta_val_style),
-            Paragraph("Responsable / Autor:", meta_label_style),
-            Paragraph(escape(str(author_name)), meta_val_style),
-        ],
+    # Ficha de datos generales en el orden exacto solicitado
+    meta_items = [
+        ("Nombre de Informe:", report_title),
+        ("Nombre de proyecto:", project_name),
+        ("Responsable de informe:", author_name),
+        ("Cargo de responsable:", author_role),
+        ("Mes o meses reportados:", reported_months),
+        ("Fecha de reporte:", report_date),
+        ("Año:", report_year),
     ]
-    meta_tbl = Table(meta_rows, colWidths=[3.6 * cm, 10.0 * cm, 4.0 * cm, usable_w - 17.6 * cm])
+    meta_rows = [
+        [Paragraph(escape(lbl), meta_label_style), Paragraph(escape(str(val)), meta_val_style)]
+        for lbl, val in meta_items
+    ]
+    meta_tbl = Table(meta_rows, colWidths=[6.0 * cm, usable_w - 6.0 * cm])
     meta_tbl.setStyle(
         TableStyle(
             [
                 ("BACKGROUND", (0, 0), (0, -1), ALT_ROW),
-                ("BACKGROUND", (2, 0), (2, -1), ALT_ROW),
                 ("BACKGROUND", (1, 0), (1, -1), colors.white),
-                ("BACKGROUND", (3, 0), (3, -1), colors.white),
                 ("GRID", (0, 0), (-1, -1), 0.5, BORDER),
                 ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
                 ("LEFTPADDING", (0, 0), (-1, -1), 8),
                 ("RIGHTPADDING", (0, 0), (-1, -1), 8),
-                ("TOPPADDING", (0, 0), (-1, -1), 5),
-                ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+                ("TOPPADDING", (0, 0), (-1, -1), 4.5),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 4.5),
             ]
         )
     )
     story.append(meta_tbl)
 
-    # 2. Resumen Ejecutivo
-    kpis = metadata.get("kpis") or {}
-    total_count = int(kpis.get("total", len(activities)))
-    project_count = int(kpis.get("project_count", 0))
-    by_category = kpis.get("by_category", [])
-
-    story.append(Paragraph("1. Resumen Ejecutivo", section_style))
-    story.append(
-        Paragraph(
-            f"<b><font color='#1E3A5F'>Total de actividades reportadas:</font></b> {total_count}"
-            f"&nbsp;&nbsp;&nbsp;|&nbsp;&nbsp;&nbsp;"
-            f"<b><font color='#1E3A5F'>Proyectos incluidos:</font></b> {project_count}",
-            cell_style,
-        )
-    )
-    story.append(Spacer(1, 6))
-
-    if by_category:
-        cat_data: list[list[Any]] = [
-            [
-                Paragraph("Categoría / Tipo de actividad", header_style),
-                Paragraph("Cantidad", header_center),
-                Paragraph("Porcentaje", header_center),
-            ]
-        ]
-        for item in by_category:
-            cat_data.append(
-                [
-                    Paragraph(escape(str(item["category"])), cell_style),
-                    Paragraph(str(item["count"]), cell_center),
-                    Paragraph(f"{item['percentage']:.1f}%", cell_center),
-                ]
-            )
-        cat_data.append(
-            [
-                Paragraph("Total", cell_bold),
-                Paragraph(str(total_count), cell_center_bold),
-                Paragraph("100.0%", cell_center_bold),
-            ]
-        )
-
-        cat_tbl = Table(cat_data, colWidths=[14.2 * cm, 3.2 * cm, 3.3 * cm], repeatRows=1, hAlign="LEFT")
-        cat_style_cmds = [
-            ("BACKGROUND", (0, 0), (-1, 0), NAVY),
-            ("BACKGROUND", (0, -1), (-1, -1), TOTAL_BG),
-            ("GRID", (0, 0), (-1, -1), 0.5, BORDER),
-            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-            ("LEFTPADDING", (0, 0), (-1, -1), 8),
-            ("RIGHTPADDING", (0, 0), (-1, -1), 8),
-            ("TOPPADDING", (0, 0), (-1, -1), 5),
-            ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
-        ]
-        for r_i in range(1, len(cat_data) - 1):
-            if r_i % 2 == 0:
-                cat_style_cmds.append(("BACKGROUND", (0, r_i), (-1, r_i), ALT_ROW))
-        cat_tbl.setStyle(TableStyle(cat_style_cmds))
-        story.append(cat_tbl)
-
-    # 3. Detalle de Actividades
-    story.append(Paragraph("2. Detalle de Actividades", section_style))
+    # 2. Detalle de Actividades (PRIMERO)
+    story.append(Paragraph("1. Detalle de Actividades", section_style))
 
     detail_data: list[list[Any]] = [
         [
@@ -341,6 +276,64 @@ def export_activities_to_pdf(
             detail_cmds.append(("BACKGROUND", (0, r_i), (-1, r_i), ALT_ROW))
     detail_tbl.setStyle(TableStyle(detail_cmds))
     story.append(detail_tbl)
+
+    # 3. Resumen Ejecutivo (DESPUÉS DEL DETALLE)
+    kpis = metadata.get("kpis") or {}
+    total_count = int(kpis.get("total", len(activities)))
+    project_count = int(kpis.get("project_count", 0))
+    by_category = kpis.get("by_category", [])
+
+    story.append(Paragraph("2. Resumen Ejecutivo", section_style))
+    story.append(
+        Paragraph(
+            f"<b><font color='#1E3A5F'>Total de actividades reportadas:</font></b> {total_count}"
+            f"&nbsp;&nbsp;&nbsp;|&nbsp;&nbsp;&nbsp;"
+            f"<b><font color='#1E3A5F'>Proyectos incluidos:</font></b> {project_count}",
+            cell_style,
+        )
+    )
+    story.append(Spacer(1, 6))
+
+    if by_category:
+        cat_data: list[list[Any]] = [
+            [
+                Paragraph("Categoría / Tipo de actividad", header_style),
+                Paragraph("Cantidad", header_center),
+                Paragraph("Porcentaje", header_center),
+            ]
+        ]
+        for item in by_category:
+            cat_data.append(
+                [
+                    Paragraph(escape(str(item["category"])), cell_style),
+                    Paragraph(str(item["count"]), cell_center),
+                    Paragraph(f"{item['percentage']:.1f}%", cell_center),
+                ]
+            )
+        cat_data.append(
+            [
+                Paragraph("Total", cell_bold),
+                Paragraph(str(total_count), cell_center_bold),
+                Paragraph("100.0%", cell_center_bold),
+            ]
+        )
+
+        cat_tbl = Table(cat_data, colWidths=[14.2 * cm, 3.2 * cm, 3.3 * cm], repeatRows=1, hAlign="LEFT")
+        cat_style_cmds = [
+            ("BACKGROUND", (0, 0), (-1, 0), NAVY),
+            ("BACKGROUND", (0, -1), (-1, -1), TOTAL_BG),
+            ("GRID", (0, 0), (-1, -1), 0.5, BORDER),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("LEFTPADDING", (0, 0), (-1, -1), 8),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 8),
+            ("TOPPADDING", (0, 0), (-1, -1), 5),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+        ]
+        for r_i in range(1, len(cat_data) - 1):
+            if r_i % 2 == 0:
+                cat_style_cmds.append(("BACKGROUND", (0, r_i), (-1, r_i), ALT_ROW))
+        cat_tbl.setStyle(TableStyle(cat_style_cmds))
+        story.append(cat_tbl)
 
     doc.build(
         story,

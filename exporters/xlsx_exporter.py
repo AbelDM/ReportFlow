@@ -29,8 +29,8 @@ HEADER_FONT = Font(name="Calibri", size=10, bold=True, color="FFFFFF")
 BODY_FONT = Font(name="Calibri", size=10, color="1E293B")
 BOLD_FONT = Font(name="Calibri", size=10, bold=True, color="1E3A5F")
 LINK_FONT = Font(name="Calibri", size=10, color="0369A1", underline="single")
-META_LABEL_FONT = Font(name="Calibri", size=9.5, bold=True, color="1E3A5F")
-META_VALUE_FONT = Font(name="Calibri", size=9.5, color="334155")
+META_LABEL_FONT = Font(name="Calibri", size=10, bold=True, color="1E3A5F")
+META_VALUE_FONT = Font(name="Calibri", size=10, color="1E293B")
 
 
 def _auto_fit_columns(ws, min_width: int = 12, max_width: int = 48) -> None:
@@ -54,23 +54,29 @@ def export_activities_to_xlsx(
     output_path: str | Path,
     metadata: dict[str, Any],
 ) -> Path:
-    """Exporta las actividades filtradas y el resumen por categoría/proyecto a Excel (.xlsx)."""
+    """Exporta las actividades (Hoja 1: Datos + Detalle) y Resumen Ejecutivo (Hoja 2)."""
     dest = Path(output_path)
     dest.parent.mkdir(parents=True, exist_ok=True)
 
     wb = Workbook()
 
+    report_title = metadata.get("report_title", "Informe de Actividades")
+    project_name = metadata.get("project_name", "Todos los proyectos")
+    author_name = metadata.get("author_name", "Abel Daza")
+    author_role = (metadata.get("author_role") or "—").strip() or "—"
+    reported_months = metadata.get("reported_months", "—")
+    report_date = metadata.get("report_date", metadata.get("generated_at", ""))
+    report_year = metadata.get("report_year", "")
+    org_name = (metadata.get("org_name") or "").strip()
+
     # ------------------------------------------------------------------
-    # Hoja 1: Actividades
+    # Hoja 1: Detalle de Actividades (con ficha de 7 datos generales arriba)
     # ------------------------------------------------------------------
     ws = wb.active
     ws.title = "Actividades"
     ws.views.sheetView[0].showGridLines = True
 
-    report_title = metadata.get("report_title", "Informe de Actividades")
-    org_name = (metadata.get("org_name") or "").strip()
     banner_text = f"{org_name} — {report_title}" if org_name else report_title
-
     ws.merge_cells("A1:H1")
     title_cell = ws["A1"]
     title_cell.value = banner_text
@@ -79,24 +85,37 @@ def export_activities_to_xlsx(
     title_cell.alignment = Alignment(horizontal="left", vertical="center", indent=1)
     ws.row_dimensions[1].height = 30
 
-    meta_pairs = [
-        ("Alcance:", metadata.get("scope", "Todas las carpetas y proyectos"), "Generado el:", metadata.get("generated_at", "")),
-        ("Rango de fechas:", metadata.get("date_range", "Todas las fechas"), "Autor:", metadata.get("author_name", "Abel Daza")),
+    # Los 7 campos en el orden exacto solicitado
+    meta_rows = [
+        ("Nombre de Informe", report_title),
+        ("Nombre de proyecto", project_name),
+        ("Responsable de informe", author_name),
+        ("Cargo de responsable", author_role),
+        ("Mes o meses reportados", reported_months),
+        ("Fecha de reporte", report_date),
+        ("Año", report_year),
     ]
-    for row_idx, (l1, v1, l2, v2) in enumerate(meta_pairs, start=2):
-        ws.row_dimensions[row_idx].height = 20
-        ws.cell(row=row_idx, column=1, value=l1).font = META_LABEL_FONT
-        ws.merge_cells(start_row=row_idx, start_column=2, end_row=row_idx, end_column=5)
-        ws.cell(row=row_idx, column=2, value=v1).font = META_VALUE_FONT
-        ws.cell(row=row_idx, column=6, value=l2).font = META_LABEL_FONT
-        ws.merge_cells(start_row=row_idx, start_column=7, end_row=row_idx, end_column=8)
-        ws.cell(row=row_idx, column=7, value=v2).font = META_VALUE_FONT
-        for col_i in range(1, 9):
-            c = ws.cell(row=row_idx, column=col_i)
-            c.fill = SUBHEADER_FILL
-            c.alignment = Alignment(vertical="center")
+    for idx, (label, val) in enumerate(meta_rows, start=2):
+        ws.row_dimensions[idx].height = 20
+        ws.merge_cells(start_row=idx, start_column=1, end_row=idx, end_column=2)
+        ws.merge_cells(start_row=idx, start_column=3, end_row=idx, end_column=8)
+        c_lbl = ws.cell(row=idx, column=1, value=f"{label}:")
+        c_lbl.font = META_LABEL_FONT
+        c_lbl.fill = SUBHEADER_FILL
+        c_lbl.alignment = Alignment(horizontal="left", vertical="center", indent=1)
 
-    header_row_idx = 5
+        c_val = ws.cell(row=idx, column=3, value=str(val))
+        c_val.font = META_VALUE_FONT
+        c_val.alignment = Alignment(horizontal="left", vertical="center")
+
+        for col_i in range(1, 9):
+            ws.cell(row=idx, column=col_i).border = THIN_BORDER
+
+    section_row = 10
+    ws.cell(row=section_row, column=1, value="1. Detalle de Actividades").font = SECTION_FONT
+    ws.row_dimensions[section_row].height = 22
+
+    header_row_idx = 11
     headers = [
         "Fecha",
         "Título de actividad",
@@ -144,8 +163,6 @@ def export_activities_to_xlsx(
                 vertical="top",
                 wrap_text=col_idx in (2, 3, 6, 8),
             )
-
-            # Hipervínculo clicable real en la columna Evidencia (col 7)
             if col_idx == 7 and val:
                 cell.hyperlink = build_hyperlink_target(val)
                 cell.font = LINK_FONT
@@ -157,7 +174,7 @@ def export_activities_to_xlsx(
     ws.column_dimensions["A"].width = 14
 
     # ------------------------------------------------------------------
-    # Hoja 2: Resumen
+    # Hoja 2: Resumen Ejecutivo
     # ------------------------------------------------------------------
     ws_sum = wb.create_sheet(title="Resumen")
     ws_sum.views.sheetView[0].showGridLines = True
@@ -170,7 +187,7 @@ def export_activities_to_xlsx(
     by_project = kpis.get("by_project", [])
 
     ws_sum.merge_cells("A1:C1")
-    ws_sum["A1"].value = f"Resumen — {report_title}"
+    ws_sum["A1"].value = f"2. Resumen Ejecutivo — {report_title}"
     ws_sum["A1"].font = TITLE_FONT
     ws_sum["A1"].fill = NAVY_FILL
     ws_sum["A1"].alignment = Alignment(horizontal="left", vertical="center", indent=1)
@@ -191,7 +208,6 @@ def export_activities_to_xlsx(
         c2.border = THIN_BORDER
         c2.alignment = Alignment(horizontal="center" if isinstance(k_val, int) else "left")
 
-    # Tabla: Conteo por Categoría
     cat_title_row = 7
     ws_sum.cell(row=cat_title_row, column=1, value="Distribución por Categoría").font = SECTION_FONT
     cat_hdr_row = cat_title_row + 1
@@ -233,7 +249,6 @@ def export_activities_to_xlsx(
         cell.border = THIN_BORDER
         cell.alignment = Alignment(horizontal="left" if c_i == 1 else "center")
 
-    # Tabla: Conteo por Proyecto
     proj_title_row = cat_total_row + 3
     ws_sum.cell(row=proj_title_row, column=1, value="Distribución por Proyecto").font = SECTION_FONT
     proj_hdr_row = proj_title_row + 1

@@ -10,29 +10,31 @@ from tkcalendar import Calendar
 
 from utils.helpers import apply_window_icon, display_to_iso_date, iso_to_display_date
 
-# Paleta corporativa (tuplas (Modo Claro, Modo Oscuro))
+# Paleta corporativa moderna (tuplas (Modo Claro, Modo Oscuro))
 COLORS = {
-    "bg_app": ("#F1F5F9", "#0F172A"),
-    "bg_sidebar": ("#FFFFFF", "#111827"),
-    "bg_card": ("#FFFFFF", "#1E293B"),
-    "bg_card_alt": ("#F8FAFC", "#172033"),
+    "bg_app": ("#F4F7FB", "#0B1120"),
+    "bg_sidebar": ("#FFFFFF", "#111A2E"),
+    "bg_card": ("#FFFFFF", "#162033"),
+    "bg_card_alt": ("#F8FAFC", "#1B2740"),
     "bg_input": ("#FFFFFF", "#0F172A"),
-    "bg_hover": ("#E2E8F0", "#273449"),
+    "bg_hover": ("#E8EEF6", "#23324D"),
     "bg_active": ("#DBEAFE", "#1E3A5F"),
-    "border": ("#E2E8F0", "#334155"),
+    "border": ("#E2E8F0", "#26354F"),
     "text_primary": ("#0F172A", "#F8FAFC"),
     "text_secondary": ("#475569", "#94A3B8"),
     "text_muted": ("#64748B", "#64748B"),
     "navy": ("#1E3A5F", "#1E3A5F"),
-    "navy_hover": ("#162C49", "#284B7A"),
+    "navy_hover": ("#152A45", "#2A4D7C"),
     "primary": ("#2563EB", "#3B82F6"),
     "primary_hover": ("#1D4ED8", "#2563EB"),
     "sky": ("#0284C7", "#38BDF8"),
-    "sky_soft": ("#E0F2FE", "#172F46"),
+    "sky_soft": ("#E0F2FE", "#14304B"),
     "success": ("#15803D", "#16A34A"),
     "success_hover": ("#166534", "#15803D"),
     "danger": ("#DC2626", "#EF4444"),
     "danger_hover": ("#B91C1C", "#DC2626"),
+    "amber_soft": ("#FEF3C7", "#3B2F13"),
+    "amber": ("#B45309", "#FBBF24"),
     "badge_bg": ("#EFF6FF", "#1E3A5F"),
     "badge_text": ("#1E40AF", "#BAE6FD"),
 }

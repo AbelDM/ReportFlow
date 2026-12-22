@@ -44,7 +44,7 @@ def _set_cell_shading(cell, fill_hex: str) -> None:
     tc_pr.append(shd)
 
 
-def _set_cell_margins(cell, top: int = 90, bottom: int = 90, left: int = 120, right: int = 120) -> None:
+def _set_cell_margins(cell, top: int = 85, bottom: int = 85, left: int = 120, right: int = 120) -> None:
     tc_pr = cell._tc.get_or_add_tcPr()
     for existing in tc_pr.findall(qn("w:tcMar")):
         tc_pr.remove(existing)
@@ -157,7 +157,7 @@ def _configure_footer(section, author_name: str) -> None:
     p.alignment = WD_ALIGN_PARAGRAPH.RIGHT
     p.paragraph_format.space_before = Pt(4)
 
-    r1 = p.add_run(f"{APP_NAME}  |  Autor: {author_name}  |  Página ")
+    r1 = p.add_run(f"{APP_NAME}  |  Responsable: {author_name}  |  Página ")
     r1.font.name = "Calibri"
     r1.font.size = Pt(8.5)
     r1.font.color.rgb = MUTED_RGB
@@ -196,19 +196,17 @@ def export_activities_to_docx(
     output_path: str | Path,
     metadata: dict[str, Any],
 ) -> Path:
-    """Genera un informe Word (.docx) horizontal con resumen por categoría e hipervínculos reales."""
+    """Genera un informe Word (.docx) horizontal: Datos generales -> Detalle -> Resumen Ejecutivo."""
     dest = Path(output_path)
     dest.parent.mkdir(parents=True, exist_ok=True)
 
     doc = Document()
 
-    # Estilo base del documento
     normal_style = doc.styles["Normal"]
     normal_style.font.name = "Calibri"
     normal_style.font.size = Pt(9.5)
     normal_style.font.color.rgb = TEXT_RGB
 
-    # Configuración de página en orientación horizontal (Landscape A4)
     section = doc.sections[0]
     section.orientation = WD_ORIENT.LANDSCAPE
     section.page_width = Cm(29.7)
@@ -218,7 +216,14 @@ def export_activities_to_docx(
     section.top_margin = Cm(1.4)
     section.bottom_margin = Cm(1.4)
 
+    report_title = metadata.get("report_title", "Informe de Actividades")
+    project_name = metadata.get("project_name", "Todos los proyectos")
     author_name = metadata.get("author_name", "Abel Daza")
+    author_role = (metadata.get("author_role") or "—").strip() or "—"
+    reported_months = metadata.get("reported_months", "—")
+    report_date = metadata.get("report_date", metadata.get("generated_at", ""))
+    report_year = metadata.get("report_year", "")
+
     _configure_footer(section, author_name)
 
     # 1. Encabezado institucional
@@ -229,7 +234,7 @@ def export_activities_to_docx(
     banner_cell = banner.cell(0, 0)
     banner_cell.width = Cm(26.7)
     _set_cell_shading(banner_cell, NAVY_HEX)
-    _set_cell_margins(banner_cell, top=180, bottom=180, left=220, right=220)
+    _set_cell_margins(banner_cell, top=160, bottom=160, left=220, right=220)
 
     org_name = (metadata.get("org_name") or "").strip()
     if org_name:
@@ -245,47 +250,190 @@ def export_activities_to_docx(
         p_title = banner_cell.paragraphs[0]
 
     p_title.paragraph_format.space_after = Pt(0)
-    r_title = p_title.add_run(metadata.get("report_title", "Informe de Actividades"))
+    r_title = p_title.add_run(report_title)
     r_title.font.name = "Calibri"
-    r_title.font.size = Pt(18)
+    r_title.font.size = Pt(17.5)
     r_title.font.bold = True
     r_title.font.color.rgb = WHITE_RGB
 
-    # Tabla de metadatos
-    meta_table = doc.add_table(rows=2, cols=4)
+    # Ficha de datos generales en el orden exacto solicitado
+    meta_rows = [
+        ("Nombre de Informe", report_title),
+        ("Nombre de proyecto", project_name),
+        ("Responsable de informe", author_name),
+        ("Cargo de responsable", author_role),
+        ("Mes o meses reportados", reported_months),
+        ("Fecha de reporte", report_date),
+        ("Año", report_year),
+    ]
+    meta_table = doc.add_table(rows=len(meta_rows), cols=2)
     meta_table.alignment = WD_TABLE_ALIGNMENT.CENTER
     meta_table.autofit = False
     _set_table_borders(meta_table, BORDER_HEX, "4")
 
-    meta_widths = [Cm(3.6), Cm(10.0), Cm(3.9), Cm(9.2)]
-    meta_rows = [
-        ("Alcance:", metadata.get("scope", "Todas las carpetas y proyectos"), "Fecha de generación:", metadata.get("generated_at", "")),
-        ("Rango de fechas:", metadata.get("date_range", "Todas las fechas"), "Responsable / Autor:", author_name),
-    ]
-    for r_idx, row_data in enumerate(meta_rows):
+    meta_widths = [Cm(6.0), Cm(20.7)]
+    for r_idx, (label, val) in enumerate(meta_rows):
         row = meta_table.rows[r_idx]
         _set_row_cant_split(row)
-        for c_idx, val in enumerate(row_data):
-            cell = row.cells[c_idx]
-            cell.width = meta_widths[c_idx]
-            cell.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
-            _set_cell_shading(cell, ALT_ROW_HEX if c_idx in (0, 2) else WHITE_HEX)
-            _set_cell_margins(cell, top=70, bottom=70, left=100, right=100)
-            p = cell.paragraphs[0]
-            p.paragraph_format.space_after = Pt(0)
-            run = p.add_run(str(val))
-            run.font.name = "Calibri"
-            run.font.size = Pt(9.5)
-            run.font.bold = c_idx in (0, 2)
-            run.font.color.rgb = NAVY_RGB if c_idx in (0, 2) else TEXT_RGB
+        c_lbl, c_val = row.cells[0], row.cells[1]
+        c_lbl.width, c_val.width = meta_widths[0], meta_widths[1]
+        c_lbl.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
+        c_val.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
+        _set_cell_shading(c_lbl, ALT_ROW_HEX)
+        _set_cell_shading(c_val, WHITE_HEX)
+        _set_cell_margins(c_lbl, top=60, bottom=60, left=110, right=100)
+        _set_cell_margins(c_val, top=60, bottom=60, left=110, right=100)
 
-    # 2. Resumen ejecutivo y tabla por categoría
+        p_l = c_lbl.paragraphs[0]
+        p_l.paragraph_format.space_after = Pt(0)
+        r_l = p_l.add_run(f"{label}:")
+        r_l.font.name = "Calibri"
+        r_l.font.size = Pt(9.5)
+        r_l.font.bold = True
+        r_l.font.color.rgb = NAVY_RGB
+
+        p_v = c_val.paragraphs[0]
+        p_v.paragraph_format.space_after = Pt(0)
+        r_v = p_v.add_run(str(val))
+        r_v.font.name = "Calibri"
+        r_v.font.size = Pt(9.5)
+        r_v.font.bold = r_idx == 0
+        r_v.font.color.rgb = TEXT_RGB
+
+    # 2. Detalle de Actividades (PRIMERO)
+    _add_section_heading(doc, "1. Detalle de Actividades")
+
+    detail_widths = [Cm(2.5), Cm(8.9), Cm(5.0), Cm(4.6), Cm(5.7)]
+    detail_headers = ["Fecha", "Actividad", "Categoría", "Indicador", "Evidencia"]
+
+    table = doc.add_table(rows=len(activities) + 1, cols=5)
+    table.alignment = WD_TABLE_ALIGNMENT.CENTER
+    table.autofit = False
+    _set_table_borders(table, BORDER_HEX, "4")
+
+    header_row = table.rows[0]
+    _set_row_repeat_header(header_row)
+    _set_row_cant_split(header_row)
+    for c_idx, label in enumerate(detail_headers):
+        cell = header_row.cells[c_idx]
+        cell.width = detail_widths[c_idx]
+        cell.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
+        _set_cell_shading(cell, NAVY_HEX)
+        _set_cell_margins(cell, top=90, bottom=90, left=100, right=100)
+        p = cell.paragraphs[0]
+        p.alignment = WD_ALIGN_PARAGRAPH.CENTER if c_idx == 0 else WD_ALIGN_PARAGRAPH.LEFT
+        p.paragraph_format.space_after = Pt(0)
+        r = p.add_run(label)
+        r.font.bold = True
+        r.font.size = Pt(9.5)
+        r.font.color.rgb = WHITE_RGB
+
+    for idx, act in enumerate(activities, start=1):
+        row = table.rows[idx]
+        _set_row_cant_split(row)
+        fill = ALT_ROW_HEX if idx % 2 == 0 else WHITE_HEX
+
+        # Col 0: Fecha
+        c_date = row.cells[0]
+        c_date.width = detail_widths[0]
+        c_date.vertical_alignment = WD_ALIGN_VERTICAL.TOP
+        _set_cell_shading(c_date, fill)
+        _set_cell_margins(c_date, top=80, bottom=80, left=80, right=80)
+        p_date = c_date.paragraphs[0]
+        p_date.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        p_date.paragraph_format.space_after = Pt(0)
+        r_date = p_date.add_run(iso_to_display_date(act.get("activity_date", "")))
+        r_date.font.size = Pt(9.0)
+        r_date.font.bold = True
+        r_date.font.color.rgb = NAVY_RGB
+
+        # Col 1: Actividad
+        c_act = row.cells[1]
+        c_act.width = detail_widths[1]
+        c_act.vertical_alignment = WD_ALIGN_VERTICAL.TOP
+        _set_cell_shading(c_act, fill)
+        _set_cell_margins(c_act, top=80, bottom=80, left=100, right=100)
+        p_act = c_act.paragraphs[0]
+        p_act.paragraph_format.space_after = Pt(2)
+        r_act = p_act.add_run(act.get("title", ""))
+        r_act.font.size = Pt(9.2)
+        r_act.font.bold = True
+        r_act.font.color.rgb = TEXT_RGB
+
+        proj_name = act.get("project_name", "")
+        folder_name = act.get("folder_name", "")
+        if proj_name:
+            p_proj = c_act.add_paragraph()
+            p_proj.paragraph_format.space_after = Pt(1 if act.get("notes") else 0)
+            r_proj = p_proj.add_run(
+                f"Proyecto: {proj_name}" + (f" ({folder_name})" if folder_name else "")
+            )
+            r_proj.font.size = Pt(8.2)
+            r_proj.font.color.rgb = MUTED_RGB
+
+        notes = (act.get("notes") or "").strip()
+        if notes:
+            p_notes = c_act.add_paragraph()
+            p_notes.paragraph_format.space_after = Pt(0)
+            r_notes = p_notes.add_run(notes)
+            r_notes.font.size = Pt(8.3)
+            r_notes.font.italic = True
+            r_notes.font.color.rgb = MUTED_RGB
+
+        # Col 2: Categoría
+        c_cat = row.cells[2]
+        c_cat.width = detail_widths[2]
+        c_cat.vertical_alignment = WD_ALIGN_VERTICAL.TOP
+        _set_cell_shading(c_cat, fill)
+        _set_cell_margins(c_cat, top=80, bottom=80, left=100, right=100)
+        p_cat = c_cat.paragraphs[0]
+        p_cat.paragraph_format.space_after = Pt(0)
+        r_cat = p_cat.add_run(act.get("category_name", ""))
+        r_cat.font.size = Pt(9.0)
+        r_cat.font.color.rgb = TEXT_RGB
+
+        # Col 3: Indicador
+        c_ind = row.cells[3]
+        c_ind.width = detail_widths[3]
+        c_ind.vertical_alignment = WD_ALIGN_VERTICAL.TOP
+        _set_cell_shading(c_ind, fill)
+        _set_cell_margins(c_ind, top=80, bottom=80, left=100, right=100)
+        p_ind = c_ind.paragraphs[0]
+        p_ind.paragraph_format.space_after = Pt(0)
+        r_ind = p_ind.add_run((act.get("indicator") or "—").strip() or "—")
+        r_ind.font.size = Pt(9.0)
+        r_ind.font.color.rgb = TEXT_RGB
+
+        # Col 4: Evidencia
+        c_ev = row.cells[4]
+        c_ev.width = detail_widths[4]
+        c_ev.vertical_alignment = WD_ALIGN_VERTICAL.TOP
+        _set_cell_shading(c_ev, fill)
+        _set_cell_margins(c_ev, top=80, bottom=80, left=100, right=100)
+        p_ev = c_ev.paragraphs[0]
+        p_ev.paragraph_format.space_after = Pt(0)
+
+        ev_raw = (act.get("evidence_link") or "").strip()
+        if ev_raw:
+            target = build_hyperlink_target(ev_raw)
+            ev_kind = classify_evidence(ev_raw)
+            if ev_kind == "url":
+                link_label = truncate_text(ev_raw, 42)
+            else:
+                link_label = truncate_text(Path(ev_raw).name or ev_raw, 42)
+            _add_hyperlink(p_ev, target, link_label, font_size_pt=8.8)
+        else:
+            r_ev = p_ev.add_run("—")
+            r_ev.font.size = Pt(9.0)
+            r_ev.font.color.rgb = MUTED_RGB
+
+    # 3. Resumen Ejecutivo (DESPUÉS DEL DETALLE)
     kpis = metadata.get("kpis") or {}
     total_count = int(kpis.get("total", len(activities)))
     project_count = int(kpis.get("project_count", 0))
     by_category = kpis.get("by_category", [])
 
-    _add_section_heading(doc, "1. Resumen Ejecutivo")
+    _add_section_heading(doc, "2. Resumen Ejecutivo")
 
     p_summary = doc.add_paragraph()
     p_summary.paragraph_format.space_after = Pt(6)
@@ -343,7 +491,6 @@ def export_activities_to_docx(
                 r.font.size = Pt(9.0)
                 r.font.color.rgb = TEXT_RGB
 
-        # Fila Total
         total_row = cat_table.rows[-1]
         _set_row_cant_split(total_row)
         for c_idx, val in enumerate(["Total", str(total_count), "100.0%"]):
@@ -359,131 +506,6 @@ def export_activities_to_docx(
             r.font.bold = True
             r.font.size = Pt(9.5)
             r.font.color.rgb = NAVY_RGB
-
-    # 3. Tabla detallada de actividades
-    _add_section_heading(doc, "2. Detalle de Actividades")
-
-    detail_widths = [Cm(2.5), Cm(8.9), Cm(5.0), Cm(4.6), Cm(5.7)]
-    detail_headers = ["Fecha", "Actividad", "Categoría", "Indicador", "Evidencia"]
-
-    table = doc.add_table(rows=len(activities) + 1, cols=5)
-    table.alignment = WD_TABLE_ALIGNMENT.CENTER
-    table.autofit = False
-    _set_table_borders(table, BORDER_HEX, "4")
-
-    header_row = table.rows[0]
-    _set_row_repeat_header(header_row)
-    _set_row_cant_split(header_row)
-    for c_idx, label in enumerate(detail_headers):
-        cell = header_row.cells[c_idx]
-        cell.width = detail_widths[c_idx]
-        cell.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
-        _set_cell_shading(cell, NAVY_HEX)
-        _set_cell_margins(cell, top=90, bottom=90, left=100, right=100)
-        p = cell.paragraphs[0]
-        p.alignment = WD_ALIGN_PARAGRAPH.CENTER if c_idx == 0 else WD_ALIGN_PARAGRAPH.LEFT
-        p.paragraph_format.space_after = Pt(0)
-        r = p.add_run(label)
-        r.font.bold = True
-        r.font.size = Pt(9.5)
-        r.font.color.rgb = WHITE_RGB
-
-    for idx, act in enumerate(activities, start=1):
-        row = table.rows[idx]
-        _set_row_cant_split(row)
-        fill = ALT_ROW_HEX if idx % 2 == 0 else WHITE_HEX
-
-        # Col 0: Fecha
-        c_date = row.cells[0]
-        c_date.width = detail_widths[0]
-        c_date.vertical_alignment = WD_ALIGN_VERTICAL.TOP
-        _set_cell_shading(c_date, fill)
-        _set_cell_margins(c_date, top=80, bottom=80, left=80, right=80)
-        p_date = c_date.paragraphs[0]
-        p_date.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        p_date.paragraph_format.space_after = Pt(0)
-        r_date = p_date.add_run(iso_to_display_date(act.get("activity_date", "")))
-        r_date.font.size = Pt(9.0)
-        r_date.font.bold = True
-        r_date.font.color.rgb = NAVY_RGB
-
-        # Col 1: Actividad (Título + Proyecto + Notas opcionales)
-        c_act = row.cells[1]
-        c_act.width = detail_widths[1]
-        c_act.vertical_alignment = WD_ALIGN_VERTICAL.TOP
-        _set_cell_shading(c_act, fill)
-        _set_cell_margins(c_act, top=80, bottom=80, left=100, right=100)
-        p_act = c_act.paragraphs[0]
-        p_act.paragraph_format.space_after = Pt(2)
-        r_act = p_act.add_run(act.get("title", ""))
-        r_act.font.size = Pt(9.2)
-        r_act.font.bold = True
-        r_act.font.color.rgb = TEXT_RGB
-
-        proj_name = act.get("project_name", "")
-        folder_name = act.get("folder_name", "")
-        if proj_name:
-            p_proj = c_act.add_paragraph()
-            p_proj.paragraph_format.space_after = Pt(1 if act.get("notes") else 0)
-            r_proj = p_proj.add_run(f"Proyecto: {proj_name}" + (f" ({folder_name})" if folder_name else ""))
-            r_proj.font.size = Pt(8.2)
-            r_proj.font.color.rgb = MUTED_RGB
-
-        notes = (act.get("notes") or "").strip()
-        if notes:
-            p_notes = c_act.add_paragraph()
-            p_notes.paragraph_format.space_after = Pt(0)
-            r_notes = p_notes.add_run(notes)
-            r_notes.font.size = Pt(8.3)
-            r_notes.font.italic = True
-            r_notes.font.color.rgb = MUTED_RGB
-
-        # Col 2: Categoría
-        c_cat = row.cells[2]
-        c_cat.width = detail_widths[2]
-        c_cat.vertical_alignment = WD_ALIGN_VERTICAL.TOP
-        _set_cell_shading(c_cat, fill)
-        _set_cell_margins(c_cat, top=80, bottom=80, left=100, right=100)
-        p_cat = c_cat.paragraphs[0]
-        p_cat.paragraph_format.space_after = Pt(0)
-        r_cat = p_cat.add_run(act.get("category_name", ""))
-        r_cat.font.size = Pt(9.0)
-        r_cat.font.color.rgb = TEXT_RGB
-
-        # Col 3: Indicador
-        c_ind = row.cells[3]
-        c_ind.width = detail_widths[3]
-        c_ind.vertical_alignment = WD_ALIGN_VERTICAL.TOP
-        _set_cell_shading(c_ind, fill)
-        _set_cell_margins(c_ind, top=80, bottom=80, left=100, right=100)
-        p_ind = c_ind.paragraphs[0]
-        p_ind.paragraph_format.space_after = Pt(0)
-        r_ind = p_ind.add_run((act.get("indicator") or "—").strip() or "—")
-        r_ind.font.size = Pt(9.0)
-        r_ind.font.color.rgb = TEXT_RGB
-
-        # Col 4: Evidencia (hipervínculo real clicable)
-        c_ev = row.cells[4]
-        c_ev.width = detail_widths[4]
-        c_ev.vertical_alignment = WD_ALIGN_VERTICAL.TOP
-        _set_cell_shading(c_ev, fill)
-        _set_cell_margins(c_ev, top=80, bottom=80, left=100, right=100)
-        p_ev = c_ev.paragraphs[0]
-        p_ev.paragraph_format.space_after = Pt(0)
-
-        ev_raw = (act.get("evidence_link") or "").strip()
-        if ev_raw:
-            target = build_hyperlink_target(ev_raw)
-            ev_kind = classify_evidence(ev_raw)
-            if ev_kind == "url":
-                link_label = truncate_text(ev_raw, 42)
-            else:
-                link_label = truncate_text(Path(ev_raw).name or ev_raw, 42)
-            _add_hyperlink(p_ev, target, link_label, font_size_pt=8.8)
-        else:
-            r_ev = p_ev.add_run("—")
-            r_ev.font.size = Pt(9.0)
-            r_ev.font.color.rgb = MUTED_RGB
 
     doc.save(str(dest))
     return dest

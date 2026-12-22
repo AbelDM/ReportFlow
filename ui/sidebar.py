@@ -1,4 +1,4 @@
-"""Panel lateral izquierdo (Sidebar) de navegación por carpetas y proyectos."""
+"""Panel lateral izquierdo (Sidebar) moderno con edición rápida de carpetas y proyectos."""
 
 from __future__ import annotations
 
@@ -8,11 +8,11 @@ import customtkinter as ctk
 from PIL import Image
 
 from ui.theme import COLORS
-from utils.helpers import APP_AUTHOR, APP_NAME, APP_VERSION, get_logo_png_path
+from utils.helpers import APP_NAME, APP_VERSION, get_logo_png_path, truncate_text
 
 
 class Sidebar(ctk.CTkFrame):
-    """Barra lateral con logo, árbol de carpetas/proyectos, accesos rápidos y tema."""
+    """Barra lateral moderna con logo, árbol editable inline, ayuda, autor y tema."""
 
     def __init__(
         self,
@@ -22,15 +22,22 @@ class Sidebar(ctk.CTkFrame):
         on_select_folder: Callable[[int], None],
         on_select_project: Callable[[int, int], None],
         on_new_folder: Callable[[], None],
-        on_new_project: Callable[[], None],
+        on_new_project: Callable[[int | None], None],
+        on_edit_folder: Callable[[dict[str, Any]], None],
+        on_delete_folder: Callable[[dict[str, Any]], None],
+        on_edit_project: Callable[[dict[str, Any]], None],
+        on_delete_project: Callable[[dict[str, Any]], None],
         on_manage_categories: Callable[[], None],
+        on_open_reminders: Callable[[], None],
         on_open_settings: Callable[[], None],
+        on_open_guide: Callable[[], None],
+        on_open_author: Callable[[], None],
         on_toggle_theme: Callable[[str], None],
         initial_theme: str = "Light",
     ) -> None:
         super().__init__(
             master,
-            width=265,
+            width=285,
             corner_radius=0,
             fg_color=COLORS["bg_sidebar"],
             border_width=1,
@@ -42,59 +49,82 @@ class Sidebar(ctk.CTkFrame):
         self._on_select_all = on_select_all
         self._on_select_folder = on_select_folder
         self._on_select_project = on_select_project
+        self._on_new_project = on_new_project
+        self._on_edit_folder = on_edit_folder
+        self._on_delete_folder = on_delete_folder
+        self._on_edit_project = on_edit_project
+        self._on_delete_project = on_delete_project
         self._on_toggle_theme = on_toggle_theme
 
         self._expanded_folders: set[int] = set()
         self._logo_image: ctk.CTkImage | None = None
 
         self._build_header()
-        self._build_all_activities_button()
+        self._build_primary_nav(on_new_folder=on_new_folder)
         self._build_folder_tree()
-        self._build_quick_actions(
-            on_new_folder=on_new_folder,
-            on_new_project=on_new_project,
+        self._build_tools_section(
             on_manage_categories=on_manage_categories,
+            on_open_reminders=on_open_reminders,
             on_open_settings=on_open_settings,
+            on_open_guide=on_open_guide,
+            on_open_author=on_open_author,
         )
         self._build_footer(initial_theme)
 
     def _build_header(self) -> None:
-        header = ctk.CTkFrame(self, fg_color="transparent")
-        header.pack(fill="x", padx=16, pady=(18, 12))
+        brand = ctk.CTkFrame(self, fg_color=COLORS["navy"], corner_radius=0, height=74)
+        brand.pack(fill="x")
+        brand.pack_propagate(False)
+
+        inner = ctk.CTkFrame(brand, fg_color="transparent")
+        inner.pack(fill="both", expand=True, padx=16, pady=14)
 
         logo_path = get_logo_png_path()
         if logo_path.exists():
             try:
                 pil_img = Image.open(logo_path)
-                self._logo_image = ctk.CTkImage(light_image=pil_img, dark_image=pil_img, size=(38, 38))
-                ctk.CTkLabel(header, image=self._logo_image, text="").pack(side="left", padx=(0, 10))
+                self._logo_image = ctk.CTkImage(light_image=pil_img, dark_image=pil_img, size=(40, 40))
+                ctk.CTkLabel(inner, image=self._logo_image, text="").pack(side="left", padx=(0, 10))
             except Exception:
                 pass
 
-        title_box = ctk.CTkFrame(header, fg_color="transparent")
+        title_box = ctk.CTkFrame(inner, fg_color="transparent")
         title_box.pack(side="left", fill="x", expand=True)
 
+        top_row = ctk.CTkFrame(title_box, fg_color="transparent")
+        top_row.pack(fill="x")
         ctk.CTkLabel(
-            title_box,
+            top_row,
             text=APP_NAME,
-            font=ctk.CTkFont(size=20, weight="bold"),
-            text_color=COLORS["text_primary"],
+            font=ctk.CTkFont(size=19, weight="bold"),
+            text_color="#FFFFFF",
             anchor="w",
-        ).pack(fill="x")
+        ).pack(side="left")
+        ctk.CTkLabel(
+            top_row,
+            text=f"v{APP_VERSION}",
+            font=ctk.CTkFont(size=10, weight="bold"),
+            fg_color="#2A4D7C",
+            text_color="#BAE6FD",
+            corner_radius=6,
+            padx=6,
+            pady=1,
+        ).pack(side="left", padx=(8, 0))
 
         ctk.CTkLabel(
             title_box,
-            text="Gestión de Actividades e Informes",
+            text="Actividades e Informes",
             font=ctk.CTkFont(size=11),
-            text_color=COLORS["text_secondary"],
+            text_color="#BAE6FD",
             anchor="w",
         ).pack(fill="x")
 
-        ctk.CTkFrame(self, height=1, fg_color=COLORS["border"]).pack(fill="x", padx=14, pady=(2, 10))
+    def _build_primary_nav(self, *, on_new_folder: Callable[[], None]) -> None:
+        nav = ctk.CTkFrame(self, fg_color="transparent")
+        nav.pack(fill="x", padx=12, pady=(12, 8))
 
-    def _build_all_activities_button(self) -> None:
         self.all_btn = ctk.CTkButton(
-            self,
+            nav,
             text="📋  Todas las actividades",
             anchor="w",
             height=38,
@@ -105,70 +135,101 @@ class Sidebar(ctk.CTkFrame):
             text_color=COLORS["text_primary"],
             command=self._on_select_all,
         )
-        self.all_btn.pack(fill="x", padx=12, pady=(0, 10))
+        self.all_btn.pack(fill="x", pady=(0, 8))
+
+        quick_create = ctk.CTkFrame(nav, fg_color="transparent")
+        quick_create.pack(fill="x")
+        quick_create.grid_columnconfigure(0, weight=1)
+        quick_create.grid_columnconfigure(1, weight=1)
+
+        ctk.CTkButton(
+            quick_create,
+            text="+ Carpeta",
+            height=30,
+            corner_radius=8,
+            font=ctk.CTkFont(size=12, weight="bold"),
+            fg_color=COLORS["sky_soft"],
+            hover_color=COLORS["bg_active"],
+            text_color=COLORS["sky"],
+            command=on_new_folder,
+        ).grid(row=0, column=0, sticky="ew", padx=(0, 4))
+
+        ctk.CTkButton(
+            quick_create,
+            text="+ Proyecto",
+            height=30,
+            corner_radius=8,
+            font=ctk.CTkFont(size=12, weight="bold"),
+            fg_color=COLORS["bg_hover"],
+            hover_color=COLORS["bg_active"],
+            text_color=COLORS["text_primary"],
+            command=lambda: self._on_new_project(None),
+        ).grid(row=0, column=1, sticky="ew", padx=(4, 0))
 
     def _build_folder_tree(self) -> None:
+        lbl_row = ctk.CTkFrame(self, fg_color="transparent")
+        lbl_row.pack(fill="x", padx=14, pady=(4, 2))
         ctk.CTkLabel(
-            self,
+            lbl_row,
             text="CARPETAS Y PROYECTOS",
-            font=ctk.CTkFont(size=11, weight="bold"),
+            font=ctk.CTkFont(size=10, weight="bold"),
             text_color=COLORS["text_muted"],
             anchor="w",
-        ).pack(fill="x", padx=16, pady=(4, 4))
+        ).pack(side="left")
+        ctk.CTkLabel(
+            lbl_row,
+            text="✎ editar rápido",
+            font=ctk.CTkFont(size=10),
+            text_color=COLORS["text_muted"],
+        ).pack(side="right")
 
         self.tree_scroll = ctk.CTkScrollableFrame(
             self,
             fg_color="transparent",
             corner_radius=0,
         )
-        self.tree_scroll.pack(fill="both", expand=True, padx=8, pady=(0, 8))
+        self.tree_scroll.pack(fill="both", expand=True, padx=6, pady=(0, 6))
 
-    def _build_quick_actions(
+    def _build_tools_section(
         self,
         *,
-        on_new_folder: Callable[[], None],
-        on_new_project: Callable[[], None],
         on_manage_categories: Callable[[], None],
+        on_open_reminders: Callable[[], None],
         on_open_settings: Callable[[], None],
+        on_open_guide: Callable[[], None],
+        on_open_author: Callable[[], None],
     ) -> None:
-        ctk.CTkFrame(self, height=1, fg_color=COLORS["border"]).pack(fill="x", padx=14, pady=(4, 8))
-
-        ctk.CTkLabel(
-            self,
-            text="ACCESOS RÁPIDOS",
-            font=ctk.CTkFont(size=11, weight="bold"),
-            text_color=COLORS["text_muted"],
-            anchor="w",
-        ).pack(fill="x", padx=16, pady=(0, 6))
+        ctk.CTkFrame(self, height=1, fg_color=COLORS["border"]).pack(fill="x", padx=14, pady=(4, 6))
 
         actions_frame = ctk.CTkFrame(self, fg_color="transparent")
-        actions_frame.pack(fill="x", padx=12, pady=(0, 8))
+        actions_frame.pack(fill="x", padx=12, pady=(0, 6))
 
-        quick_specs = [
-            ("+ Nueva Carpeta", on_new_folder),
-            ("+ Nuevo Proyecto", on_new_project),
-            ("🏷  Gestionar Categorías", on_manage_categories),
+        specs = [
+            ("🏷  Categorías", on_manage_categories),
+            ("🔔  Recordatorios diarios", on_open_reminders),
             ("⚙  Configuración / Respaldo", on_open_settings),
+            ("📖  Guía de uso", on_open_guide),
+            ("👤  Autor del programa", on_open_author),
         ]
-        for label, cmd in quick_specs:
+        for label, cmd in specs:
             ctk.CTkButton(
                 actions_frame,
                 text=label,
                 anchor="w",
-                height=32,
+                height=30,
                 corner_radius=8,
                 font=ctk.CTkFont(size=12),
                 fg_color="transparent",
                 hover_color=COLORS["bg_hover"],
                 text_color=COLORS["text_primary"],
                 command=cmd,
-            ).pack(fill="x", pady=2)
+            ).pack(fill="x", pady=1)
 
     def _build_footer(self, initial_theme: str) -> None:
-        ctk.CTkFrame(self, height=1, fg_color=COLORS["border"]).pack(fill="x", padx=14, pady=(4, 10))
+        ctk.CTkFrame(self, height=1, fg_color=COLORS["border"]).pack(fill="x", padx=14, pady=(4, 8))
 
         theme_row = ctk.CTkFrame(self, fg_color="transparent")
-        theme_row.pack(fill="x", padx=14, pady=(0, 8))
+        theme_row.pack(fill="x", padx=14, pady=(0, 12))
 
         ctk.CTkLabel(
             theme_row,
@@ -186,13 +247,6 @@ class Sidebar(ctk.CTkFrame):
         )
         self.theme_selector.set(current_label)
         self.theme_selector.pack(side="right")
-
-        ctk.CTkLabel(
-            self,
-            text=f"{APP_AUTHOR} · v{APP_VERSION}",
-            font=ctk.CTkFont(size=10),
-            text_color=COLORS["text_muted"],
-        ).pack(pady=(0, 10))
 
     def _handle_theme_change(self, selected: str) -> None:
         mode = "Dark" if selected == "Oscuro" else "Light"
@@ -231,18 +285,16 @@ class Sidebar(ctk.CTkFrame):
         active_project_id: int | None,
         total_activities: int,
     ) -> None:
-        """Actualiza el árbol de carpetas/proyectos y marca el elemento activo."""
+        """Renderiza el árbol de carpetas y proyectos con controles rápidos de edición."""
         all_active = active_folder_id is None and active_project_id is None
         self.all_btn.configure(
             text=f"📋  Todas las actividades ({total_activities})",
             fg_color=COLORS["bg_active"] if all_active else "transparent",
         )
 
-        # Expandir automáticamente la carpeta activa si existe
         if active_folder_id is not None:
             self._expanded_folders.add(active_folder_id)
         elif not self._expanded_folders and folders:
-            # Por comodidad, expandir las primeras carpetas al abrir
             for f in folders[:3]:
                 self._expanded_folders.add(int(f["id"]))
 
@@ -252,12 +304,12 @@ class Sidebar(ctk.CTkFrame):
         if not folders:
             ctk.CTkLabel(
                 self.tree_scroll,
-                text="Sin carpetas todavía.\nUsa «+ Nueva Carpeta» para\norganizar tus proyectos.",
+                text="Sin carpetas todavía.\nPulsa «+ Carpeta» arriba para\nempezar a organizar.",
                 font=ctk.CTkFont(size=12),
                 text_color=COLORS["text_muted"],
                 justify="left",
                 anchor="w",
-            ).pack(fill="x", padx=8, pady=12)
+            ).pack(fill="x", padx=10, pady=12)
             return
 
         for folder in folders:
@@ -266,18 +318,19 @@ class Sidebar(ctk.CTkFrame):
             is_expanded = fid in self._expanded_folders
             is_folder_active = active_folder_id == fid and active_project_id is None
 
-            row = ctk.CTkFrame(self.tree_scroll, fg_color="transparent")
+            row = ctk.CTkFrame(
+                self.tree_scroll,
+                fg_color=COLORS["bg_active"] if is_folder_active else "transparent",
+                corner_radius=8,
+            )
             row.pack(fill="x", pady=1)
 
-            arrow = "▾" if is_expanded else "▸"
-            if not folder_projects:
-                arrow = "•"
-
+            arrow = ("▾" if is_expanded else "▸") if folder_projects else "•"
             ctk.CTkButton(
                 row,
                 text=arrow,
-                width=22,
-                height=30,
+                width=20,
+                height=28,
                 corner_radius=6,
                 fg_color="transparent",
                 hover_color=COLORS["bg_hover"],
@@ -290,35 +343,109 @@ class Sidebar(ctk.CTkFrame):
                     active_project_id,
                     total_activities,
                 ),
-            ).pack(side="left")
+            ).pack(side="left", padx=(2, 0))
 
-            folder_label = f"📁 {folder['name']} ({folder['activity_count']})"
+            folder_label = f"📁 {truncate_text(folder['name'], 16)} ({folder['activity_count']})"
             ctk.CTkButton(
                 row,
                 text=folder_label,
                 anchor="w",
-                height=30,
-                corner_radius=8,
+                height=28,
+                corner_radius=6,
                 font=ctk.CTkFont(size=12, weight="bold" if is_folder_active else "normal"),
-                fg_color=COLORS["bg_active"] if is_folder_active else "transparent",
+                fg_color="transparent",
                 hover_color=COLORS["bg_hover"],
                 text_color=COLORS["text_primary"],
                 command=lambda _fid=fid: self._on_select_folder(_fid),
             ).pack(side="left", fill="x", expand=True)
 
+            # Botones rápidos de carpeta: + proyecto, editar, eliminar
+            ctk.CTkButton(
+                row,
+                text="🗑",
+                width=22,
+                height=24,
+                corner_radius=5,
+                font=ctk.CTkFont(size=11),
+                fg_color="transparent",
+                hover_color=COLORS["bg_hover"],
+                text_color=COLORS["text_muted"],
+                command=lambda _f=folder: self._on_delete_folder(_f),
+            ).pack(side="right", padx=(0, 2))
+
+            ctk.CTkButton(
+                row,
+                text="✎",
+                width=22,
+                height=24,
+                corner_radius=5,
+                font=ctk.CTkFont(size=11),
+                fg_color="transparent",
+                hover_color=COLORS["bg_hover"],
+                text_color=COLORS["text_secondary"],
+                command=lambda _f=folder: self._on_edit_folder(_f),
+            ).pack(side="right")
+
+            ctk.CTkButton(
+                row,
+                text="+",
+                width=22,
+                height=24,
+                corner_radius=5,
+                font=ctk.CTkFont(size=12, weight="bold"),
+                fg_color="transparent",
+                hover_color=COLORS["bg_hover"],
+                text_color=COLORS["sky"],
+                command=lambda _fid=fid: self._on_new_project(_fid),
+            ).pack(side="right")
+
             if is_expanded and folder_projects:
                 for proj in folder_projects:
                     pid = int(proj["id"])
                     is_proj_active = active_project_id == pid
-                    ctk.CTkButton(
+
+                    prow = ctk.CTkFrame(
                         self.tree_scroll,
-                        text=f"↳ {proj['name']} ({proj['activity_count']})",
-                        anchor="w",
-                        height=28,
-                        corner_radius=8,
-                        font=ctk.CTkFont(size=12, weight="bold" if is_proj_active else "normal"),
                         fg_color=COLORS["bg_active"] if is_proj_active else "transparent",
+                        corner_radius=8,
+                    )
+                    prow.pack(fill="x", padx=(20, 2), pady=1)
+
+                    ctk.CTkButton(
+                        prow,
+                        text=f"↳ {truncate_text(proj['name'], 16)} ({proj['activity_count']})",
+                        anchor="w",
+                        height=26,
+                        corner_radius=6,
+                        font=ctk.CTkFont(size=11, weight="bold" if is_proj_active else "normal"),
+                        fg_color="transparent",
                         hover_color=COLORS["bg_hover"],
                         text_color=COLORS["sky"] if is_proj_active else COLORS["text_secondary"],
                         command=lambda _fid=fid, _pid=pid: self._on_select_project(_fid, _pid),
-                    ).pack(fill="x", padx=(26, 2), pady=1)
+                    ).pack(side="left", fill="x", expand=True)
+
+                    ctk.CTkButton(
+                        prow,
+                        text="🗑",
+                        width=22,
+                        height=22,
+                        corner_radius=5,
+                        font=ctk.CTkFont(size=10),
+                        fg_color="transparent",
+                        hover_color=COLORS["bg_hover"],
+                        text_color=COLORS["text_muted"],
+                        command=lambda _p=proj: self._on_delete_project(_p),
+                    ).pack(side="right", padx=(0, 2))
+
+                    ctk.CTkButton(
+                        prow,
+                        text="✎",
+                        width=22,
+                        height=22,
+                        corner_radius=5,
+                        font=ctk.CTkFont(size=10),
+                        fg_color="transparent",
+                        hover_color=COLORS["bg_hover"],
+                        text_color=COLORS["text_secondary"],
+                        command=lambda _p=proj: self._on_edit_project(_p),
+                    ).pack(side="right")

@@ -32,6 +32,7 @@ DEFAULT_CATEGORIES: tuple[str, ...] = (
 DEFAULT_SETTINGS: dict[str, str] = {
     "org_name": "",
     "author_name": APP_AUTHOR,
+    "author_role": "",
     "default_report_title": "Informe de Actividades",
     "theme": "Light",
     "reminders_enabled": "1",

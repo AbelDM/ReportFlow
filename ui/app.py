@@ -1,4 +1,4 @@
-"""Ventana principal (Dashboard) de ReportFlow."""
+"""Ventana principal (Dashboard moderno) de ReportFlow."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ import customtkinter as ctk
 
 from database.db_manager import DatabaseError, DatabaseManager
 from ui.activity_modal import ActivityModal
+from ui.info_modals import AuthorModal, UserGuideModal
 from ui.settings_modal import QuickFolderDialog, QuickProjectDialog, SettingsModal
 from ui.sidebar import Sidebar
 from ui.theme import COLORS, DatePickerField, center_window
@@ -17,6 +18,7 @@ from ui.update_modal import ReminderPromptModal, UpdateAvailableModal
 from utils.helpers import (
     APP_NAME,
     apply_window_icon,
+    infer_months_and_year,
     iso_to_display_date,
     open_evidence,
     today_iso,
@@ -27,51 +29,102 @@ from utils.updater import ReleaseInfo, check_for_updates_async
 from utils.version import APP_VERSION
 
 
-class ReportTitleDialog(ctk.CTkToplevel):
-    """Diálogo previo a la exportación Word/PDF para confirmar o ajustar el título del informe."""
+class ExportReportDialog(ctk.CTkToplevel):
+    """Diálogo previo a la exportación para confirmar/ajustar los datos del informe."""
 
     def __init__(
-        self, parent: ctk.CTk, default_title: str, format_label: str = "Word (.docx)"
+        self,
+        parent: ctk.CTk,
+        *,
+        format_label: str,
+        defaults: dict[str, str],
     ) -> None:
         super().__init__(parent)
-        self.result: str | None = None
+        self.result: dict[str, str] | None = None
 
-        self.title("Título del informe — ReportFlow")
+        self.title(f"Datos del informe {format_label} — {APP_NAME}")
         self.resizable(False, False)
         self.transient(parent)
         apply_window_icon(self)
 
-        card = ctk.CTkFrame(self, fg_color=COLORS["bg_card"], corner_radius=12)
-        card.pack(fill="both", expand=True, padx=14, pady=14)
+        wrapper = ctk.CTkFrame(self, fg_color=COLORS["bg_app"], corner_radius=0)
+        wrapper.pack(fill="both", expand=True)
+
+        header = ctk.CTkFrame(wrapper, fg_color=COLORS["navy"], corner_radius=0, height=58)
+        header.pack(fill="x")
+        header.pack_propagate(False)
+        ctk.CTkLabel(
+            header,
+            text=f"Confirmar encabezado del informe {format_label}",
+            font=ctk.CTkFont(size=14, weight="bold"),
+            text_color="#FFFFFF",
+            anchor="w",
+        ).pack(fill="x", padx=18, pady=15)
+
+        card = ctk.CTkFrame(wrapper, fg_color=COLORS["bg_card"], corner_radius=12)
+        card.pack(fill="both", expand=True, padx=16, pady=12)
+        card.grid_columnconfigure(0, weight=1)
+        card.grid_columnconfigure(1, weight=1)
+
+        self._entries: dict[str, ctk.CTkEntry] = {}
+
+        def _add_full(row_i: int, label: str, key: str, placeholder: str = "") -> None:
+            ctk.CTkLabel(
+                card, text=label, font=ctk.CTkFont(size=12, weight="bold"), anchor="w"
+            ).grid(row=row_i, column=0, columnspan=2, sticky="ew", padx=14, pady=(10, 3))
+            e = ctk.CTkEntry(card, placeholder_text=placeholder, height=34, corner_radius=8)
+            e.insert(0, defaults.get(key, ""))
+            e.grid(row=row_i + 1, column=0, columnspan=2, sticky="ew", padx=14)
+            self._entries[key] = e
+
+        _add_full(0, "Nombre de Informe *", "report_title", "Ej. Informe Mensual de Actividades")
+        _add_full(2, "Nombre de proyecto", "project_name", "Proyecto o proyectos cubiertos")
 
         ctk.CTkLabel(
-            card,
-            text=f"Título del informe {format_label}",
-            font=ctk.CTkFont(size=13, weight="bold"),
-            anchor="w",
-        ).pack(fill="x", padx=14, pady=(14, 4))
+            card, text="Responsable de informe", font=ctk.CTkFont(size=12, weight="bold"), anchor="w"
+        ).grid(row=4, column=0, sticky="ew", padx=(14, 6), pady=(10, 3))
+        ctk.CTkLabel(
+            card, text="Cargo de responsable", font=ctk.CTkFont(size=12, weight="bold"), anchor="w"
+        ).grid(row=4, column=1, sticky="ew", padx=(6, 14), pady=(10, 3))
+
+        e_resp = ctk.CTkEntry(card, height=34, corner_radius=8)
+        e_resp.insert(0, defaults.get("author_name", "Abel Daza"))
+        e_resp.grid(row=5, column=0, sticky="ew", padx=(14, 6))
+        self._entries["author_name"] = e_resp
+
+        e_role = ctk.CTkEntry(
+            card, placeholder_text="Ej. Especialista en Comunicaciones", height=34, corner_radius=8
+        )
+        e_role.insert(0, defaults.get("author_role", ""))
+        e_role.grid(row=5, column=1, sticky="ew", padx=(6, 14))
+        self._entries["author_role"] = e_role
 
         ctk.CTkLabel(
-            card,
-            text="Puedes ajustar el título antes de elegir dónde guardar el documento.",
-            font=ctk.CTkFont(size=11),
-            text_color=COLORS["text_secondary"],
-            anchor="w",
-        ).pack(fill="x", padx=14, pady=(0, 8))
+            card, text="Mes o meses reportados", font=ctk.CTkFont(size=12, weight="bold"), anchor="w"
+        ).grid(row=6, column=0, sticky="ew", padx=(14, 6), pady=(10, 3))
+        ctk.CTkLabel(
+            card, text="Año", font=ctk.CTkFont(size=12, weight="bold"), anchor="w"
+        ).grid(row=6, column=1, sticky="ew", padx=(6, 14), pady=(10, 3))
 
-        self.entry = ctk.CTkEntry(card, height=36, corner_radius=8)
-        self.entry.insert(0, default_title)
-        self.entry.pack(fill="x", padx=14, pady=(0, 16))
-        self.entry.bind("<Return>", lambda _e: self._confirm())
+        e_months = ctk.CTkEntry(card, height=34, corner_radius=8)
+        e_months.insert(0, defaults.get("reported_months", ""))
+        e_months.grid(row=7, column=0, sticky="ew", padx=(14, 6), pady=(0, 14))
+        self._entries["reported_months"] = e_months
 
-        btns = ctk.CTkFrame(card, fg_color="transparent")
-        btns.pack(fill="x", padx=14, pady=(0, 14))
+        e_year = ctk.CTkEntry(card, height=34, corner_radius=8)
+        e_year.insert(0, defaults.get("report_year", ""))
+        e_year.grid(row=7, column=1, sticky="ew", padx=(6, 14), pady=(0, 14))
+        self._entries["report_year"] = e_year
+
+        footer = ctk.CTkFrame(wrapper, fg_color="transparent")
+        footer.pack(fill="x", padx=16, pady=(0, 14))
 
         ctk.CTkButton(
-            btns,
+            footer,
             text="Cancelar",
-            width=96,
-            height=34,
+            width=100,
+            height=36,
+            corner_radius=8,
             fg_color=COLORS["bg_hover"],
             hover_color=COLORS["bg_active"],
             text_color=COLORS["text_primary"],
@@ -79,26 +132,31 @@ class ReportTitleDialog(ctk.CTkToplevel):
         ).pack(side="right", padx=(8, 0))
 
         ctk.CTkButton(
-            btns,
-            text="Continuar",
-            width=116,
-            height=34,
-            fg_color=COLORS["navy"],
-            hover_color=COLORS["navy_hover"],
+            footer,
+            text="Elegir destino y generar",
+            width=185,
+            height=36,
+            corner_radius=8,
+            font=ctk.CTkFont(size=12, weight="bold"),
+            fg_color=COLORS["primary"],
+            hover_color=COLORS["primary_hover"],
             command=self._confirm,
         ).pack(side="right")
 
-        center_window(self, 470, 200, parent)
+        center_window(self, 560, 420, parent)
         self.grab_set()
-        self.entry.focus_set()
-        self.entry.select_range(0, "end")
+        self._entries["report_title"].focus_set()
 
     def _confirm(self) -> None:
-        title = self.entry.get().strip()
+        title = self._entries["report_title"].get().strip()
         if not title:
-            messagebox.showwarning("Título requerido", "Ingresa un título para el informe.", parent=self)
+            messagebox.showwarning(
+                "Nombre de informe requerido",
+                "Ingresa el Nombre de Informe para continuar.",
+                parent=self,
+            )
             return
-        self.result = title
+        self.result = {k: e.get().strip() for k, e in self._entries.items()}
         self.destroy()
 
 
@@ -116,12 +174,11 @@ class ReportFlowApp(ctk.CTk):
         ctk.set_default_color_theme("blue")
 
         super().__init__()
-        self.title(f"{APP_NAME} — Gestión de Actividades e Informes")
-        self.minsize(1120, 680)
+        self.title(f"{APP_NAME} v{APP_VERSION} — Gestión de Actividades e Informes")
+        self.minsize(1140, 700)
         self.configure(fg_color=COLORS["bg_app"])
         apply_window_icon(self)
 
-        # Estado de filtros y ordenamiento
         self._selected_folder_id: int | None = None
         self._selected_project_id: int | None = None
         self._selected_category_id: int | None = None
@@ -130,7 +187,6 @@ class ReportFlowApp(ctk.CTk):
         self._search_after_id: str | None = None
         self._suppress_filter_callbacks: bool = False
 
-        # Cachés de datos para filtros y exportación
         self._folders: list[dict[str, Any]] = []
         self._projects: list[dict[str, Any]] = []
         self._categories: list[dict[str, Any]] = []
@@ -143,10 +199,9 @@ class ReportFlowApp(ctk.CTk):
         self._update_modal: UpdateAvailableModal | None = None
 
         self._build_layout(saved_theme)
-        center_window(self, 1360, 820)
+        center_window(self, 1380, 835)
         self.refresh_all()
 
-        # Comprobación silenciosa de actualizaciones al iniciar y ciclo de recordatorios
         self.after(1500, self._check_updates_silently)
         self.after(30000, self._check_reminders_tick)
 
@@ -165,8 +220,15 @@ class ReportFlowApp(ctk.CTk):
             on_select_project=self._sidebar_select_project,
             on_new_folder=self._open_new_folder,
             on_new_project=self._open_new_project,
+            on_edit_folder=self._open_edit_folder,
+            on_delete_folder=self._delete_folder_quick,
+            on_edit_project=self._open_edit_project,
+            on_delete_project=self._delete_project_quick,
             on_manage_categories=lambda: self._open_settings("Categorías"),
+            on_open_reminders=lambda: self._open_settings("Recordatorios"),
             on_open_settings=lambda: self._open_settings("General"),
+            on_open_guide=self._open_guide,
+            on_open_author=self._open_author,
             on_toggle_theme=self._apply_theme,
             initial_theme=saved_theme,
         )
@@ -184,10 +246,38 @@ class ReportFlowApp(ctk.CTk):
 
     def _build_top_header(self) -> None:
         header = ctk.CTkFrame(self.main_area, fg_color="transparent")
-        header.grid(row=0, column=0, sticky="ew", padx=20, pady=(16, 8))
+        header.grid(row=0, column=0, sticky="ew", padx=22, pady=(16, 10))
 
         left = ctk.CTkFrame(header, fg_color="transparent")
         left.pack(side="left", fill="x", expand=True)
+
+        badge_row = ctk.CTkFrame(left, fg_color="transparent")
+        badge_row.pack(fill="x", pady=(0, 2))
+
+        self.context_badge = ctk.CTkLabel(
+            badge_row,
+            text="VISTA GLOBAL",
+            font=ctk.CTkFont(size=10, weight="bold"),
+            fg_color=COLORS["sky_soft"],
+            text_color=COLORS["sky"],
+            corner_radius=6,
+            padx=8,
+            pady=2,
+        )
+        self.context_badge.pack(side="left")
+
+        self.quick_edit_ctx_btn = ctk.CTkButton(
+            badge_row,
+            text="✎ Editar",
+            width=84,
+            height=22,
+            corner_radius=6,
+            font=ctk.CTkFont(size=11, weight="bold"),
+            fg_color=COLORS["bg_hover"],
+            hover_color=COLORS["bg_active"],
+            text_color=COLORS["text_primary"],
+            command=self._edit_current_context,
+        )
 
         self.view_title_label = ctk.CTkLabel(
             left,
@@ -200,7 +290,7 @@ class ReportFlowApp(ctk.CTk):
 
         self.view_subtitle_label = ctk.CTkLabel(
             left,
-            text="Registra, filtra y genera informes en Word y Excel en tiempo real",
+            text="Registra, filtra y genera informes en Word, PDF y Excel en tiempo real",
             font=ctk.CTkFont(size=12),
             text_color=COLORS["text_secondary"],
             anchor="w",
@@ -208,63 +298,74 @@ class ReportFlowApp(ctk.CTk):
         self.view_subtitle_label.pack(fill="x")
 
         actions = ctk.CTkFrame(header, fg_color="transparent")
-        actions.pack(side="right")
+        actions.pack(side="right", pady=(6, 0))
 
         ctk.CTkButton(
             actions,
             text="+ Nueva Actividad",
-            height=38,
+            height=40,
             corner_radius=10,
             font=ctk.CTkFont(size=13, weight="bold"),
             fg_color=COLORS["primary"],
             hover_color=COLORS["primary_hover"],
             command=self._open_new_activity,
-        ).pack(side="left", padx=(0, 8))
+        ).pack(side="left", padx=(0, 10))
+
+        export_group = ctk.CTkFrame(
+            actions,
+            fg_color=COLORS["bg_card"],
+            corner_radius=10,
+            border_width=1,
+            border_color=COLORS["border"],
+        )
+        export_group.pack(side="left")
 
         ctk.CTkButton(
-            actions,
-            text="📄 Word (.docx)",
-            height=38,
-            corner_radius=10,
+            export_group,
+            text="📄 Word",
+            width=84,
+            height=34,
+            corner_radius=8,
             font=ctk.CTkFont(size=12, weight="bold"),
             fg_color=COLORS["navy"],
             hover_color=COLORS["navy_hover"],
             command=self._export_word,
-        ).pack(side="left", padx=(0, 8))
+        ).pack(side="left", padx=(4, 3), pady=3)
 
         ctk.CTkButton(
-            actions,
-            text="📕 PDF (.pdf)",
-            height=38,
-            corner_radius=10,
+            export_group,
+            text="📕 PDF",
+            width=78,
+            height=34,
+            corner_radius=8,
             font=ctk.CTkFont(size=12, weight="bold"),
             fg_color=COLORS["danger"],
             hover_color=COLORS["danger_hover"],
             command=self._export_pdf,
-        ).pack(side="left", padx=(0, 8))
+        ).pack(side="left", padx=3, pady=3)
 
         ctk.CTkButton(
-            actions,
-            text="📊 Excel (.xlsx)",
-            height=38,
-            corner_radius=10,
+            export_group,
+            text="📊 Excel",
+            width=84,
+            height=34,
+            corner_radius=8,
             font=ctk.CTkFont(size=12, weight="bold"),
             fg_color=COLORS["success"],
             hover_color=COLORS["success_hover"],
             command=self._export_excel,
-        ).pack(side="left")
+        ).pack(side="left", padx=(3, 4), pady=3)
 
     def _build_filter_bar(self) -> None:
         card = ctk.CTkFrame(
             self.main_area,
             fg_color=COLORS["bg_card"],
-            corner_radius=12,
+            corner_radius=14,
             border_width=1,
             border_color=COLORS["border"],
         )
-        card.grid(row=1, column=0, sticky="ew", padx=20, pady=(4, 10))
+        card.grid(row=1, column=0, sticky="ew", padx=22, pady=(0, 12))
 
-        # Fila 1: Búsqueda + Carpeta + Proyecto + Categoría
         row1 = ctk.CTkFrame(card, fg_color="transparent")
         row1.pack(fill="x", padx=12, pady=(10, 6))
 
@@ -302,14 +403,13 @@ class ReportFlowApp(ctk.CTk):
         self.category_filter = ctk.CTkOptionMenu(
             row1,
             values=[self.ALL_CATEGORIES_LABEL],
-            width=210,
+            width=205,
             height=34,
             corner_radius=8,
             command=self._on_category_filter_changed,
         )
         self.category_filter.pack(side="left")
 
-        # Fila 2: Rango de fechas (Desde / Hasta) + Limpiar filtros
         row2 = ctk.CTkFrame(card, fg_color="transparent")
         row2.pack(fill="x", padx=12, pady=(0, 10))
 
@@ -349,14 +449,14 @@ class ReportFlowApp(ctk.CTk):
             row2,
             text="",
             font=ctk.CTkFont(size=11),
-            text_color=COLORS["text_muted"],
+            text_color=COLORS["sky"],
         )
         self.filter_status_label.pack(side="left", padx=(6, 0))
 
         ctk.CTkButton(
             row2,
-            text="Limpiar filtros",
-            width=120,
+            text="↺ Limpiar filtros",
+            width=126,
             height=32,
             corner_radius=8,
             fg_color=COLORS["bg_hover"],
@@ -367,46 +467,75 @@ class ReportFlowApp(ctk.CTk):
 
     def _build_kpi_cards(self) -> None:
         kpi_row = ctk.CTkFrame(self.main_area, fg_color="transparent")
-        kpi_row.grid(row=2, column=0, sticky="ew", padx=20, pady=(0, 10))
+        kpi_row.grid(row=2, column=0, sticky="ew", padx=22, pady=(0, 12))
         for col in range(3):
             kpi_row.grid_columnconfigure(col, weight=1, uniform="kpi")
 
         self.kpi_total_val, self.kpi_total_sub = self._create_kpi_card(
-            kpi_row, col=0, title="Total de actividades filtradas", accent=COLORS["primary"]
+            kpi_row,
+            col=0,
+            icon="📋",
+            title="Actividades filtradas",
+            icon_bg=COLORS["badge_bg"],
+            icon_fg=COLORS["primary"],
         )
         self.kpi_projects_val, self.kpi_projects_sub = self._create_kpi_card(
-            kpi_row, col=1, title="Proyectos incluidos", accent=COLORS["sky"]
+            kpi_row,
+            col=1,
+            icon="🗂",
+            title="Proyectos incluidos",
+            icon_bg=COLORS["sky_soft"],
+            icon_fg=COLORS["sky"],
         )
         self.kpi_top_cat_val, self.kpi_top_cat_sub = self._create_kpi_card(
-            kpi_row, col=2, title="Categoría más frecuente", accent=COLORS["navy"]
+            kpi_row,
+            col=2,
+            icon="🏷",
+            title="Categoría más frecuente",
+            icon_bg=COLORS["amber_soft"],
+            icon_fg=COLORS["amber"],
         )
 
     def _create_kpi_card(
-        self, parent: ctk.CTkFrame, *, col: int, title: str, accent: tuple[str, str]
+        self,
+        parent: ctk.CTkFrame,
+        *,
+        col: int,
+        icon: str,
+        title: str,
+        icon_bg: tuple[str, str],
+        icon_fg: tuple[str, str],
     ) -> tuple[ctk.CTkLabel, ctk.CTkLabel]:
-        pad = (0, 8) if col < 2 else (0, 0)
+        pad = (0, 10) if col < 2 else (0, 0)
         card = ctk.CTkFrame(
             parent,
             fg_color=COLORS["bg_card"],
-            corner_radius=12,
+            corner_radius=14,
             border_width=1,
             border_color=COLORS["border"],
-            height=84,
+            height=90,
         )
         card.grid(row=0, column=col, sticky="ew", padx=pad)
         card.grid_propagate(False)
 
-        bar = ctk.CTkFrame(card, width=5, corner_radius=4, fg_color=accent)
-        bar.pack(side="left", fill="y", padx=(10, 10), pady=12)
+        icon_box = ctk.CTkFrame(card, width=48, height=48, corner_radius=12, fg_color=icon_bg)
+        icon_box.pack(side="left", padx=(14, 12), pady=18)
+        icon_box.pack_propagate(False)
+        ctk.CTkLabel(
+            icon_box,
+            text=icon,
+            font=ctk.CTkFont(size=20),
+            text_color=icon_fg,
+        ).pack(expand=True)
 
         body = ctk.CTkFrame(card, fg_color="transparent")
-        body.pack(side="left", fill="both", expand=True, padx=(0, 12), pady=10)
+        body.pack(side="left", fill="both", expand=True, padx=(0, 14), pady=12)
 
         ctk.CTkLabel(
             body,
-            text=title,
-            font=ctk.CTkFont(size=11, weight="bold"),
-            text_color=COLORS["text_secondary"],
+            text=title.upper(),
+            font=ctk.CTkFont(size=10, weight="bold"),
+            text_color=COLORS["text_muted"],
             anchor="w",
         ).pack(fill="x")
 
@@ -423,7 +552,7 @@ class ReportFlowApp(ctk.CTk):
             body,
             text="",
             font=ctk.CTkFont(size=11),
-            text_color=COLORS["text_muted"],
+            text_color=COLORS["text_secondary"],
             anchor="w",
         )
         sub_label.pack(fill="x")
@@ -433,32 +562,31 @@ class ReportFlowApp(ctk.CTk):
         table_card = ctk.CTkFrame(
             self.main_area,
             fg_color=COLORS["bg_card"],
-            corner_radius=12,
+            corner_radius=14,
             border_width=1,
             border_color=COLORS["border"],
         )
-        table_card.grid(row=3, column=0, sticky="nsew", padx=20, pady=(0, 18))
+        table_card.grid(row=3, column=0, sticky="nsew", padx=22, pady=(0, 18))
         table_card.grid_columnconfigure(0, weight=1)
         table_card.grid_rowconfigure(1, weight=1)
 
-        # Definición de columnas: (clave_orden, etiqueta, peso, ancho_min)
         self._table_columns = [
             ("activity_date", "Fecha", 0, 96),
             ("title", "Título de actividad", 4, 240),
             ("category_name", "Categoría", 2, 165),
             ("project_name", "Proyecto", 2, 155),
             ("indicator", "Indicador", 2, 130),
-            (None, "Evidencia", 0, 105),
-            (None, "Acciones", 0, 186),
+            (None, "Evidencia", 0, 98),
+            (None, "Acciones", 0, 126),
         ]
 
         header_bar = ctk.CTkFrame(
             table_card,
             fg_color=COLORS["navy"],
             corner_radius=10,
-            height=40,
+            height=42,
         )
-        header_bar.grid(row=0, column=0, sticky="ew", padx=8, pady=(8, 4))
+        header_bar.grid(row=0, column=0, sticky="ew", padx=10, pady=(10, 4))
         header_bar.grid_propagate(False)
 
         self._header_buttons: dict[str, ctk.CTkButton] = {}
@@ -477,7 +605,7 @@ class ReportFlowApp(ctk.CTk):
                     text_color="#FFFFFF",
                     command=lambda _k=sort_key: self._toggle_sort(_k),
                 )
-                btn.grid(row=0, column=idx, sticky="ew", padx=4, pady=4)
+                btn.grid(row=0, column=idx, sticky="ew", padx=4, pady=5)
                 self._header_buttons[sort_key] = btn
             else:
                 ctk.CTkLabel(
@@ -486,26 +614,24 @@ class ReportFlowApp(ctk.CTk):
                     anchor="center" if label == "Acciones" else "w",
                     font=ctk.CTkFont(size=12, weight="bold"),
                     text_color="#FFFFFF",
-                ).grid(row=0, column=idx, sticky="ew", padx=8, pady=4)
+                ).grid(row=0, column=idx, sticky="ew", padx=8, pady=5)
 
         self.table_scroll = ctk.CTkScrollableFrame(
             table_card,
             fg_color="transparent",
             corner_radius=0,
         )
-        self.table_scroll.grid(row=1, column=0, sticky="nsew", padx=4, pady=(0, 8))
+        self.table_scroll.grid(row=1, column=0, sticky="nsew", padx=6, pady=(0, 8))
         self.table_scroll.grid_columnconfigure(0, weight=1)
 
     # ------------------------------------------------------------------
     # Recarga de datos y filtros en tiempo real
     # ------------------------------------------------------------------
     def refresh_all(self) -> None:
-        """Recarga carpetas, proyectos, categorías, sidebar, filtros y tabla."""
         self._folders = self.db.list_folders()
         self._projects = self.db.list_projects()
         self._categories = self.db.list_categories()
 
-        # Validar que las selecciones sigan existiendo
         valid_fids = {int(f["id"]) for f in self._folders}
         if self._selected_folder_id not in valid_fids:
             self._selected_folder_id = None
@@ -525,7 +651,6 @@ class ReportFlowApp(ctk.CTk):
     def _sync_filter_dropdowns(self) -> None:
         self._suppress_filter_callbacks = True
         try:
-            # Carpetas
             self._folder_name_to_id = {f["name"]: int(f["id"]) for f in self._folders}
             folder_values = [self.ALL_FOLDERS_LABEL] + list(self._folder_name_to_id.keys())
             self.folder_filter.configure(values=folder_values)
@@ -537,7 +662,6 @@ class ReportFlowApp(ctk.CTk):
                         break
             self.folder_filter.set(active_folder_name)
 
-            # Proyectos (dinámicos según carpeta seleccionada)
             visible_projects = [
                 p
                 for p in self._projects
@@ -565,7 +689,6 @@ class ReportFlowApp(ctk.CTk):
                     self._selected_project_id = None
             self.project_filter.set(active_proj_label)
 
-            # Categorías
             self._category_name_to_id = {c["name"]: int(c["id"]) for c in self._categories}
             cat_values = [self.ALL_CATEGORIES_LABEL] + list(self._category_name_to_id.keys())
             self.category_filter.configure(values=cat_values)
@@ -617,19 +740,30 @@ class ReportFlowApp(ctk.CTk):
         if self._selected_project_id is not None:
             proj = next((p for p in self._projects if int(p["id"]) == self._selected_project_id), None)
             if proj:
-                self.view_title_label.configure(text=f"Proyecto: {proj['name']}")
-                self.view_subtitle_label.configure(text=f"Carpeta: {proj['folder_name']}")
+                self.context_badge.configure(text=f"CARPETA: {proj['folder_name'].upper()}  ›  PROYECTO")
+                self.view_title_label.configure(text=proj["name"])
+                self.view_subtitle_label.configure(
+                    text=proj.get("description") or "Actividades registradas en este proyecto"
+                )
+                self.quick_edit_ctx_btn.configure(text="✎ Editar proyecto", width=116)
+                self.quick_edit_ctx_btn.pack(side="left", padx=(8, 0))
         elif self._selected_folder_id is not None:
             folder = next((f for f in self._folders if int(f["id"]) == self._selected_folder_id), None)
             if folder:
-                self.view_title_label.configure(text=f"Carpeta: {folder['name']}")
-                desc = folder.get("description") or "Actividades de todos los proyectos en esta carpeta"
-                self.view_subtitle_label.configure(text=desc)
+                self.context_badge.configure(text="CARPETA SELECCIONADA")
+                self.view_title_label.configure(text=folder["name"])
+                self.view_subtitle_label.configure(
+                    text=folder.get("description") or "Actividades de todos los proyectos en esta carpeta"
+                )
+                self.quick_edit_ctx_btn.configure(text="✎ Editar carpeta", width=112)
+                self.quick_edit_ctx_btn.pack(side="left", padx=(8, 0))
         else:
+            self.context_badge.configure(text="VISTA GLOBAL")
             self.view_title_label.configure(text="Todas las actividades")
             self.view_subtitle_label.configure(
-                text="Vista global de carpetas y proyectos registrados"
+                text="Registra, filtra y genera informes en Word, PDF y Excel en tiempo real"
             )
+            self.quick_edit_ctx_btn.pack_forget()
 
         active_filters = []
         if self.search_var.get().strip():
@@ -639,12 +773,9 @@ class ReportFlowApp(ctk.CTk):
         if self.date_from_picker.get_iso_or_empty() or self.date_to_picker.get_iso_or_empty():
             active_filters.append("fechas")
 
-        if active_filters:
-            self.filter_status_label.configure(
-                text=f"Filtros activos: {', '.join(active_filters)}"
-            )
-        else:
-            self.filter_status_label.configure(text="")
+        self.filter_status_label.configure(
+            text=f"Filtros activos: {', '.join(active_filters)}" if active_filters else ""
+        )
 
     def _update_sort_indicators(self) -> None:
         arrow = " ▼" if self._sort_desc else " ▲"
@@ -656,25 +787,27 @@ class ReportFlowApp(ctk.CTk):
             "indicator": "Indicador",
         }
         for key, btn in self._header_buttons.items():
-            text = labels[key] + (arrow if key == self._sort_by else "")
-            btn.configure(text=text)
+            btn.configure(text=labels[key] + (arrow if key == self._sort_by else ""))
 
     def _update_kpis(self) -> None:
         kpis = self.db.compute_kpis(self._filtered_activities)
         self.kpi_total_val.configure(text=str(kpis["total"]))
         self.kpi_total_sub.configure(
-            text="Actividad registrada" if kpis["total"] == 1 else "Actividades en la vista actual"
+            text="Actividad registrada" if kpis["total"] == 1 else "Registros en la vista actual"
         )
 
         self.kpi_projects_val.configure(text=str(kpis["project_count"]))
         self.kpi_projects_sub.configure(
-            text="Proyecto activo en el filtro"
+            text="Proyecto en el filtro"
             if kpis["project_count"] == 1
             else "Proyectos distintos incluidos"
         )
 
-        top_cat = truncate_text(kpis["top_category"], 28)
-        self.kpi_top_cat_val.configure(text=top_cat, font=ctk.CTkFont(size=16 if len(top_cat) > 16 else 20, weight="bold"))
+        top_cat = truncate_text(kpis["top_category"], 26)
+        self.kpi_top_cat_val.configure(
+            text=top_cat,
+            font=ctk.CTkFont(size=15 if len(top_cat) > 15 else 20, weight="bold"),
+        )
         if kpis["top_category_count"] > 0:
             pct = (kpis["top_category_count"] / kpis["total"] * 100.0) if kpis["total"] else 0.0
             self.kpi_top_cat_sub.configure(
@@ -694,8 +827,8 @@ class ReportFlowApp(ctk.CTk):
             if not self._folders or not self._projects:
                 msg = (
                     "¡Bienvenido a ReportFlow!\n\n"
-                    "Para comenzar, crea una Carpeta y un Proyecto desde el panel izquierdo,\n"
-                    "y luego registra tu primera actividad."
+                    "Crea tu primera Carpeta y Proyecto con los botones «+ Carpeta» y «+ Proyecto»\n"
+                    "del panel izquierdo, y luego haz clic en «+ Nueva Actividad»."
                 )
             else:
                 msg = (
@@ -717,7 +850,7 @@ class ReportFlowApp(ctk.CTk):
             row = ctk.CTkFrame(
                 self.table_scroll,
                 fg_color=bg,
-                corner_radius=8,
+                corner_radius=10,
                 border_width=1,
                 border_color=COLORS["border"],
             )
@@ -735,7 +868,7 @@ class ReportFlowApp(ctk.CTk):
                 anchor="w",
             ).grid(row=0, column=0, sticky="ew", padx=(10, 6), pady=10)
 
-            # 1. Título + observaciones breves
+            # 1. Título + observaciones
             title_box = ctk.CTkFrame(row, fg_color="transparent")
             title_box.grid(row=0, column=1, sticky="ew", padx=6, pady=6)
             ctk.CTkLabel(
@@ -755,7 +888,7 @@ class ReportFlowApp(ctk.CTk):
                 ).pack(fill="x")
 
             # 2. Categoría
-            cat_badge = ctk.CTkLabel(
+            ctk.CTkLabel(
                 row,
                 text=truncate_text(act["category_name"], 26),
                 font=ctk.CTkFont(size=11),
@@ -765,10 +898,9 @@ class ReportFlowApp(ctk.CTk):
                 padx=8,
                 pady=3,
                 anchor="w",
-            )
-            cat_badge.grid(row=0, column=2, sticky="w", padx=6, pady=8)
+            ).grid(row=0, column=2, sticky="w", padx=6, pady=8)
 
-            # 3. Proyecto (y carpeta)
+            # 3. Proyecto
             proj_box = ctk.CTkFrame(row, fg_color="transparent")
             proj_box.grid(row=0, column=3, sticky="ew", padx=6, pady=6)
             ctk.CTkLabel(
@@ -795,15 +927,15 @@ class ReportFlowApp(ctk.CTk):
                 anchor="w",
             ).grid(row=0, column=4, sticky="ew", padx=6, pady=8)
 
-            # 5. Evidencia (clic directo)
+            # 5. Evidencia
             ev_link = (act.get("evidence_link") or "").strip()
             if ev_link:
                 ctk.CTkButton(
                     row,
                     text="🔗 Abrir",
-                    width=82,
+                    width=80,
                     height=28,
-                    corner_radius=6,
+                    corner_radius=7,
                     font=ctk.CTkFont(size=11, weight="bold"),
                     fg_color=COLORS["sky_soft"],
                     hover_color=COLORS["bg_active"],
@@ -819,17 +951,17 @@ class ReportFlowApp(ctk.CTk):
                     anchor="w",
                 ).grid(row=0, column=5, sticky="ew", padx=12, pady=8)
 
-            # 6. Acciones (Editar, Duplicar, Eliminar)
+            # 6. Acciones compactas con íconos intuitivos
             act_box = ctk.CTkFrame(row, fg_color="transparent")
             act_box.grid(row=0, column=6, sticky="e", padx=(4, 8), pady=6)
 
             ctk.CTkButton(
                 act_box,
-                text="Editar",
-                width=54,
+                text="✎",
+                width=32,
                 height=28,
-                corner_radius=6,
-                font=ctk.CTkFont(size=11),
+                corner_radius=7,
+                font=ctk.CTkFont(size=13),
                 fg_color=COLORS["bg_hover"],
                 hover_color=COLORS["bg_active"],
                 text_color=COLORS["text_primary"],
@@ -838,24 +970,24 @@ class ReportFlowApp(ctk.CTk):
 
             ctk.CTkButton(
                 act_box,
-                text="Duplicar",
-                width=62,
+                text="⧉",
+                width=32,
                 height=28,
-                corner_radius=6,
-                font=ctk.CTkFont(size=11),
+                corner_radius=7,
+                font=ctk.CTkFont(size=13),
                 fg_color=COLORS["bg_hover"],
                 hover_color=COLORS["bg_active"],
-                text_color=COLORS["text_primary"],
+                text_color=COLORS["sky"],
                 command=lambda _a=act: self._open_duplicate_activity(_a),
             ).pack(side="left", padx=2)
 
             ctk.CTkButton(
                 act_box,
-                text="✕",
-                width=30,
+                text="🗑",
+                width=32,
                 height=28,
-                corner_radius=6,
-                font=ctk.CTkFont(size=11, weight="bold"),
+                corner_radius=7,
+                font=ctk.CTkFont(size=12),
                 fg_color="transparent",
                 hover_color=COLORS["bg_hover"],
                 text_color=COLORS["danger"],
@@ -945,12 +1077,41 @@ class ReportFlowApp(ctk.CTk):
         self.sidebar.set_theme_ui(normalized)
 
     # ------------------------------------------------------------------
-    # Acciones sobre entidades
+    # Acciones rápidas sobre carpetas, proyectos, actividades y ayuda
     # ------------------------------------------------------------------
+    def _edit_current_context(self) -> None:
+        if self._selected_project_id is not None:
+            proj = next((p for p in self._projects if int(p["id"]) == self._selected_project_id), None)
+            if proj:
+                self._open_edit_project(proj)
+        elif self._selected_folder_id is not None:
+            folder = next((f for f in self._folders if int(f["id"]) == self._selected_folder_id), None)
+            if folder:
+                self._open_edit_folder(folder)
+
     def _open_new_folder(self) -> None:
         QuickFolderDialog(self, self.db, on_saved=lambda _: self.refresh_all())
 
-    def _open_new_project(self) -> None:
+    def _open_edit_folder(self, folder: dict[str, Any]) -> None:
+        QuickFolderDialog(self, self.db, folder=folder, on_saved=lambda _: self.refresh_all())
+
+    def _delete_folder_quick(self, folder: dict[str, Any]) -> None:
+        confirmed = messagebox.askyesno(
+            "Eliminar carpeta",
+            f"¿Eliminar la carpeta «{folder['name']}»?\n\n"
+            f"También se eliminarán sus {folder['project_count']} proyecto(s) y "
+            f"{folder['activity_count']} actividad(es).",
+            parent=self,
+        )
+        if not confirmed:
+            return
+        try:
+            self.db.delete_folder(int(folder["id"]))
+            self.refresh_all()
+        except DatabaseError as exc:
+            messagebox.showerror("Error", str(exc), parent=self)
+
+    def _open_new_project(self, folder_id: int | None = None) -> None:
         if not self._folders:
             create_first = messagebox.askyesno(
                 "Crea una carpeta primero",
@@ -967,9 +1128,26 @@ class ReportFlowApp(ctk.CTk):
         QuickProjectDialog(
             self,
             self.db,
-            default_folder_id=self._selected_folder_id,
+            default_folder_id=folder_id if folder_id is not None else self._selected_folder_id,
             on_saved=lambda _: self.refresh_all(),
         )
+
+    def _open_edit_project(self, project: dict[str, Any]) -> None:
+        QuickProjectDialog(self, self.db, project=project, on_saved=lambda _: self.refresh_all())
+
+    def _delete_project_quick(self, project: dict[str, Any]) -> None:
+        confirmed = messagebox.askyesno(
+            "Eliminar proyecto",
+            f"¿Eliminar el proyecto «{project['name']}» y sus {project['activity_count']} actividad(es)?",
+            parent=self,
+        )
+        if not confirmed:
+            return
+        try:
+            self.db.delete_project(int(project["id"]))
+            self.refresh_all()
+        except DatabaseError as exc:
+            messagebox.showerror("Error", str(exc), parent=self)
 
     def _after_first_folder_for_project(self, folder_id: int | None) -> None:
         self.refresh_all()
@@ -992,6 +1170,12 @@ class ReportFlowApp(ctk.CTk):
             on_reminders_changed=self._reminder_tracker.reset_for_new_config,
             on_test_reminder=lambda: self._show_reminder_modal("prueba"),
         )
+
+    def _open_guide(self) -> None:
+        UserGuideModal(self)
+
+    def _open_author(self) -> None:
+        AuthorModal(self)
 
     def _open_new_activity(self) -> None:
         if not self._projects:
@@ -1048,40 +1232,60 @@ class ReportFlowApp(ctk.CTk):
             messagebox.showwarning("Evidencia", msg, parent=self)
 
     # ------------------------------------------------------------------
-    # Exportación de informes (Word y Excel)
+    # Exportación de informes (Word, PDF y Excel)
     # ------------------------------------------------------------------
-    def _build_export_metadata(self, report_title: str) -> dict[str, Any]:
+    def _default_report_fields(self) -> dict[str, str]:
         settings = self.db.get_all_settings()
-        folder_label = self.folder_filter.get()
-        project_label = self.project_filter.get()
-        date_from = self.date_from_picker.get_display()
-        date_to = self.date_to_picker.get_display()
+        months_str, year_str = infer_months_and_year(self._filtered_activities)
 
-        if date_from and date_to:
-            date_range = f"Del {date_from} al {date_to}"
-        elif date_from:
-            date_range = f"Desde {date_from}"
-        elif date_to:
-            date_range = f"Hasta {date_to}"
+        if self._selected_project_id is not None:
+            proj = next((p for p in self._projects if int(p["id"]) == self._selected_project_id), None)
+            project_name = proj["name"] if proj else "Proyecto"
         else:
-            date_range = "Todas las fechas"
-
-        scope_parts = []
-        if folder_label != self.ALL_FOLDERS_LABEL:
-            scope_parts.append(f"Carpeta: {folder_label}")
-        if project_label != self.ALL_PROJECTS_LABEL:
-            scope_parts.append(f"Proyecto: {project_label}")
-        scope = " · ".join(scope_parts) if scope_parts else "Todas las carpetas y proyectos"
+            distinct_projects = sorted({a["project_name"] for a in self._filtered_activities})
+            if len(distinct_projects) == 1:
+                project_name = distinct_projects[0]
+            elif len(distinct_projects) <= 3 and distinct_projects:
+                project_name = ", ".join(distinct_projects)
+            elif self._selected_folder_id is not None:
+                folder = next((f for f in self._folders if int(f["id"]) == self._selected_folder_id), None)
+                project_name = f"Carpeta {folder['name']} ({len(distinct_projects)} proyectos)" if folder else "Varios proyectos"
+            else:
+                project_name = f"Todos los proyectos ({len(distinct_projects)})"
 
         return {
-            "report_title": report_title,
-            "org_name": settings.get("org_name", "").strip(),
+            "report_title": settings.get("default_report_title", "Informe de Actividades"),
+            "project_name": project_name,
             "author_name": settings.get("author_name", "Abel Daza").strip() or "Abel Daza",
-            "scope": scope,
-            "date_range": date_range,
-            "generated_at": datetime.now().strftime("%d/%m/%Y %H:%M"),
+            "author_role": settings.get("author_role", "").strip(),
+            "reported_months": months_str,
+            "report_year": year_str,
+        }
+
+    def _build_export_metadata(self, fields: dict[str, str]) -> dict[str, Any]:
+        settings = self.db.get_all_settings()
+        now = datetime.now()
+        return {
+            "report_title": fields.get("report_title", "Informe de Actividades"),
+            "project_name": fields.get("project_name", "Todos los proyectos"),
+            "author_name": fields.get("author_name", "Abel Daza") or "Abel Daza",
+            "author_role": fields.get("author_role", ""),
+            "reported_months": fields.get("reported_months", ""),
+            "report_date": now.strftime("%d/%m/%Y"),
+            "report_year": fields.get("report_year", now.strftime("%Y")),
+            "generated_at": now.strftime("%d/%m/%Y %H:%M"),
+            "org_name": settings.get("org_name", "").strip(),
             "kpis": self.db.compute_kpis(self._filtered_activities),
         }
+
+    def _ask_report_fields(self, format_label: str) -> dict[str, str] | None:
+        dlg = ExportReportDialog(
+            self,
+            format_label=format_label,
+            defaults=self._default_report_fields(),
+        )
+        self.wait_window(dlg)
+        return dlg.result
 
     def _export_word(self) -> None:
         if not self._filtered_activities:
@@ -1092,21 +1296,11 @@ class ReportFlowApp(ctk.CTk):
             )
             return
 
-        try:
-            from exporters.docx_exporter import export_activities_to_docx
-        except ImportError:
-            messagebox.showinfo(
-                "Módulo pendiente",
-                "El exportador Word se habilitará en la Fase 3.",
-                parent=self,
-            )
+        fields = self._ask_report_fields("Word (.docx)")
+        if not fields:
             return
 
-        default_title = self.db.get_setting("default_report_title", "Informe de Actividades")
-        title_dialog = ReportTitleDialog(self, default_title)
-        self.wait_window(title_dialog)
-        if not title_dialog.result:
-            return
+        from exporters.docx_exporter import export_activities_to_docx
 
         suggested = f"Informe_ReportFlow_{datetime.now().strftime('%Y%m%d_%H%M')}.docx"
         dest = filedialog.asksaveasfilename(
@@ -1119,9 +1313,10 @@ class ReportFlowApp(ctk.CTk):
         if not dest:
             return
 
-        metadata = self._build_export_metadata(title_dialog.result)
         try:
-            saved_path = export_activities_to_docx(self._filtered_activities, dest, metadata)
+            saved_path = export_activities_to_docx(
+                self._filtered_activities, dest, self._build_export_metadata(fields)
+            )
         except Exception as exc:
             messagebox.showerror("Error al exportar Word", str(exc), parent=self)
             return
@@ -1129,52 +1324,6 @@ class ReportFlowApp(ctk.CTk):
         if messagebox.askyesno(
             "Informe generado",
             f"El informe Word se guardó correctamente en:\n{saved_path}\n\n"
-            "¿Deseas abrir el archivo ahora?",
-            parent=self,
-        ):
-            open_evidence(str(saved_path))
-
-    def _export_excel(self) -> None:
-        if not self._filtered_activities:
-            messagebox.showinfo(
-                "Sin actividades para exportar",
-                "No hay actividades en la vista filtrada actual para exportar a Excel.",
-                parent=self,
-            )
-            return
-
-        try:
-            from exporters.xlsx_exporter import export_activities_to_xlsx
-        except ImportError:
-            messagebox.showinfo(
-                "Módulo pendiente",
-                "El exportador Excel se habilitará en la Fase 3.",
-                parent=self,
-            )
-            return
-
-        suggested = f"Actividades_ReportFlow_{datetime.now().strftime('%Y%m%d_%H%M')}.xlsx"
-        dest = filedialog.asksaveasfilename(
-            parent=self,
-            title="Guardar informe Excel",
-            initialfile=suggested,
-            defaultextension=".xlsx",
-            filetypes=[("Libro de Excel", "*.xlsx")],
-        )
-        if not dest:
-            return
-
-        default_title = self.db.get_setting("default_report_title", "Informe de Actividades")
-        metadata = self._build_export_metadata(default_title)
-        try:
-            saved_path = export_activities_to_xlsx(self._filtered_activities, dest, metadata)
-        except Exception as exc:
-            messagebox.showerror("Error al exportar Excel", str(exc), parent=self)
-            return
-
-        if messagebox.askyesno(
-            "Excel generado",
-            f"El archivo Excel se guardó correctamente en:\n{saved_path}\n\n"
             "¿Deseas abrir el archivo ahora?",
             parent=self,
         ):
@@ -1189,13 +1338,11 @@ class ReportFlowApp(ctk.CTk):
             )
             return
 
-        from exporters.pdf_exporter import export_activities_to_pdf
-
-        default_title = self.db.get_setting("default_report_title", "Informe de Actividades")
-        title_dialog = ReportTitleDialog(self, default_title, format_label="PDF (.pdf)")
-        self.wait_window(title_dialog)
-        if not title_dialog.result:
+        fields = self._ask_report_fields("PDF (.pdf)")
+        if not fields:
             return
+
+        from exporters.pdf_exporter import export_activities_to_pdf
 
         suggested = f"Informe_ReportFlow_{datetime.now().strftime('%Y%m%d_%H%M')}.pdf"
         dest = filedialog.asksaveasfilename(
@@ -1208,9 +1355,10 @@ class ReportFlowApp(ctk.CTk):
         if not dest:
             return
 
-        metadata = self._build_export_metadata(title_dialog.result)
         try:
-            saved_path = export_activities_to_pdf(self._filtered_activities, dest, metadata)
+            saved_path = export_activities_to_pdf(
+                self._filtered_activities, dest, self._build_export_metadata(fields)
+            )
         except Exception as exc:
             messagebox.showerror("Error al exportar PDF", str(exc), parent=self)
             return
@@ -1218,6 +1366,48 @@ class ReportFlowApp(ctk.CTk):
         if messagebox.askyesno(
             "PDF generado",
             f"El informe PDF se guardó correctamente en:\n{saved_path}\n\n"
+            "¿Deseas abrir el archivo ahora?",
+            parent=self,
+        ):
+            open_evidence(str(saved_path))
+
+    def _export_excel(self) -> None:
+        if not self._filtered_activities:
+            messagebox.showinfo(
+                "Sin actividades para exportar",
+                "No hay actividades en la vista filtrada actual para exportar a Excel.",
+                parent=self,
+            )
+            return
+
+        fields = self._ask_report_fields("Excel (.xlsx)")
+        if not fields:
+            return
+
+        from exporters.xlsx_exporter import export_activities_to_xlsx
+
+        suggested = f"Actividades_ReportFlow_{datetime.now().strftime('%Y%m%d_%H%M')}.xlsx"
+        dest = filedialog.asksaveasfilename(
+            parent=self,
+            title="Guardar informe Excel",
+            initialfile=suggested,
+            defaultextension=".xlsx",
+            filetypes=[("Libro de Excel", "*.xlsx")],
+        )
+        if not dest:
+            return
+
+        try:
+            saved_path = export_activities_to_xlsx(
+                self._filtered_activities, dest, self._build_export_metadata(fields)
+            )
+        except Exception as exc:
+            messagebox.showerror("Error al exportar Excel", str(exc), parent=self)
+            return
+
+        if messagebox.askyesno(
+            "Excel generado",
+            f"El archivo Excel se guardó correctamente en:\n{saved_path}\n\n"
             "¿Deseas abrir el archivo ahora?",
             parent=self,
         ):

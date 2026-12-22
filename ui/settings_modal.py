@@ -340,8 +340,9 @@ class SettingsModal(ctk.CTkToplevel):
 
         fields = [
             ("Nombre de la organización / institución", "org_name", "Ej. Dirección de Comunicaciones"),
-            ("Autor de informes (por defecto)", "author_name", "Abel Daza"),
-            ("Título por defecto de informes", "default_report_title", "Informe de Actividades"),
+            ("Responsable de informe (por defecto)", "author_name", "Abel Daza"),
+            ("Cargo de responsable (por defecto)", "author_role", "Ej. Especialista en Comunicaciones"),
+            ("Nombre de informe por defecto", "default_report_title", "Informe de Actividades"),
         ]
         self._setting_entries: dict[str, ctk.CTkEntry] = {}
 
@@ -591,6 +592,7 @@ class SettingsModal(ctk.CTkToplevel):
         updates = {
             "org_name": self._setting_entries["org_name"].get().strip(),
             "author_name": self._setting_entries["author_name"].get().strip() or "Abel Daza",
+            "author_role": self._setting_entries["author_role"].get().strip(),
             "default_report_title": self._setting_entries["default_report_title"].get().strip()
             or "Informe de Actividades",
             "theme": theme_mode,
