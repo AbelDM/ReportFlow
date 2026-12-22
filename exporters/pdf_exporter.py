@@ -6,21 +6,17 @@ from html import escape
 from pathlib import Path
 from typing import Any
 
+from PIL import Image as PILImage
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import cm
 from reportlab.pdfgen import canvas
+from reportlab.platypus import Image as RLImage
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
-from utils.helpers import (
-    APP_NAME,
-    build_hyperlink_target,
-    classify_evidence,
-    iso_to_display_date,
-    truncate_text,
-)
+from utils.helpers import build_hyperlink_target, iso_to_display_date
 
 NAVY = colors.HexColor("#1E3A5F")
 SKY_LIGHT = colors.HexColor("#BAE6FD")
@@ -33,12 +29,11 @@ LINK_BLUE = "#0369A1"
 
 
 class _NumberedCanvas(canvas.Canvas):
-    """Canvas personalizado que dibuja el pie de página con 'Página X de Y'."""
+    """Canvas personalizado que dibuja únicamente el número de página en el pie."""
 
-    def __init__(self, *args, author_name: str = "Abel Daza", **kwargs) -> None:
+    def __init__(self, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
         self._saved_page_states: list[dict[str, Any]] = []
-        self._author_name = author_name
 
     def showPage(self) -> None:
         self._saved_page_states.append(dict(self.__dict__))
@@ -57,9 +52,27 @@ class _NumberedCanvas(canvas.Canvas):
         self.setFont("Helvetica", 8.5)
         self.setFillColor(TEXT_MUTED)
         page_w = self._pagesize[0]
-        text = f"{APP_NAME}  |  Responsable: {self._author_name}  |  Página {self._pageNumber} de {page_count}"
-        self.drawRightString(page_w - 1.5 * cm, 0.85 * cm, text)
+        self.drawRightString(page_w - 1.5 * cm, 0.85 * cm, f"Página {self._pageNumber} de {page_count}")
         self.restoreState()
+
+
+def _get_activity_evidences(act: dict[str, Any]) -> list[dict[str, str]]:
+    evs = act.get("evidences") or []
+    if evs:
+        return [e for e in evs if (e.get("url") or "").strip()]
+    raw = (act.get("evidence_link") or "").strip()
+    if raw:
+        return [{"platform": "Otro", "url": raw, "label": ""}]
+    return []
+
+
+def _evidence_link_text(ev: dict[str, str], total_count: int) -> str:
+    platform = (ev.get("platform") or "").strip()
+    if total_count == 1 and (not platform or platform.lower() == "otro"):
+        return "Abrir"
+    if platform and platform.lower() != "otro":
+        return f"{platform} (Abrir)"
+    return "Abrir"
 
 
 def export_activities_to_pdf(
@@ -67,7 +80,7 @@ def export_activities_to_pdf(
     output_path: str | Path,
     metadata: dict[str, Any],
 ) -> Path:
-    """Genera un informe PDF horizontal: Datos generales -> Detalle -> Resumen Ejecutivo."""
+    """Genera un informe PDF horizontal con logo, enlaces cortos y pie de página limpio."""
     dest = Path(output_path)
     dest.parent.mkdir(parents=True, exist_ok=True)
 
@@ -78,6 +91,8 @@ def export_activities_to_pdf(
     reported_months = metadata.get("reported_months", "—")
     report_date = metadata.get("report_date", metadata.get("generated_at", ""))
     report_year = metadata.get("report_year", "")
+    org_logo_path = Path(metadata.get("org_logo_path", "")) if metadata.get("org_logo_path") else None
+    has_logo = bool(org_logo_path and org_logo_path.exists() and org_logo_path.is_file())
 
     doc = SimpleDocTemplate(
         str(dest),
@@ -132,16 +147,8 @@ def export_activities_to_pdf(
         fontName="Helvetica-Bold",
         textColor=NAVY,
     )
-    cell_center = ParagraphStyle(
-        "RFCellCenter",
-        parent=cell_style,
-        alignment=TA_CENTER,
-    )
-    cell_center_bold = ParagraphStyle(
-        "RFCellCenterBold",
-        parent=cell_bold,
-        alignment=TA_CENTER,
-    )
+    cell_center = ParagraphStyle("RFCellCenter", parent=cell_style, alignment=TA_CENTER)
+    cell_center_bold = ParagraphStyle("RFCellCenterBold", parent=cell_bold, alignment=TA_CENTER)
     header_style = ParagraphStyle(
         "RFHeader",
         parent=styles["Normal"],
@@ -150,41 +157,54 @@ def export_activities_to_pdf(
         leading=11,
         textColor=colors.white,
     )
-    header_center = ParagraphStyle(
-        "RFHeaderCenter",
-        parent=header_style,
-        alignment=TA_CENTER,
-    )
+    header_center = ParagraphStyle("RFHeaderCenter", parent=header_style, alignment=TA_CENTER)
     meta_label_style = ParagraphStyle("RFMetaLabel", parent=cell_bold, fontSize=9)
     meta_val_style = ParagraphStyle("RFMetaVal", parent=cell_style, fontSize=9)
 
     usable_w = landscape(A4)[0] - 3.0 * cm
     story: list[Any] = []
 
-    # 1. Encabezado institucional
+    # 1. Encabezado institucional con logo opcional en la esquina derecha
     org_name = (metadata.get("org_name") or "").strip()
     banner_content: list[Any] = []
     if org_name:
         banner_content.append(Paragraph(escape(org_name.upper()), org_style))
     banner_content.append(Paragraph(escape(report_title), title_style))
 
-    banner_tbl = Table([[banner_content]], colWidths=[usable_w])
+    logo_flowable = None
+    if has_logo and org_logo_path is not None:
+        try:
+            with PILImage.open(org_logo_path) as im:
+                w_px, h_px = im.size
+            max_w, max_h = 4.2 * cm, 1.8 * cm
+            scale = min(max_w / max(1, w_px), max_h / max(1, h_px))
+            logo_flowable = RLImage(str(org_logo_path), width=w_px * scale, height=h_px * scale)
+            logo_flowable.hAlign = "RIGHT"
+        except Exception:
+            logo_flowable = None
+
+    if logo_flowable is not None:
+        banner_tbl = Table([[banner_content, logo_flowable]], colWidths=[usable_w - 5.0 * cm, 5.0 * cm])
+    else:
+        banner_tbl = Table([[banner_content]], colWidths=[usable_w])
+
     banner_tbl.setStyle(
         TableStyle(
             [
                 ("BACKGROUND", (0, 0), (-1, -1), NAVY),
+                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                ("ALIGN", (-1, 0), (-1, -1), "RIGHT"),
                 ("LEFTPADDING", (0, 0), (-1, -1), 14),
                 ("RIGHTPADDING", (0, 0), (-1, -1), 14),
-                ("TOPPADDING", (0, 0), (-1, -1), 11),
-                ("BOTTOMPADDING", (0, 0), (-1, -1), 11),
+                ("TOPPADDING", (0, 0), (-1, -1), 10),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 10),
             ]
         )
     )
     story.append(banner_tbl)
 
-    # Ficha de datos generales en el orden exacto solicitado
+    # Ficha de metadatos (sin "Nombre de Informe", ya presente en el encabezado)
     meta_items = [
-        ("Nombre de Informe:", report_title),
         ("Nombre de proyecto:", project_name),
         ("Responsable de informe:", author_name),
         ("Cargo de responsable:", author_role),
@@ -213,7 +233,10 @@ def export_activities_to_pdf(
     )
     story.append(meta_tbl)
 
-    # 2. Detalle de Actividades (PRIMERO)
+    distinct_projects = {a.get("project_id") for a in activities if a.get("project_id") is not None}
+    show_project_per_row = len(distinct_projects) > 1
+
+    # 2. Detalle de Actividades
     story.append(Paragraph("1. Detalle de Actividades", section_style))
 
     detail_data: list[list[Any]] = [
@@ -228,26 +251,24 @@ def export_activities_to_pdf(
 
     for act in activities:
         title_html = f"<b>{escape(str(act.get('title', '')))}</b>"
-        proj_name = (act.get("project_name") or "").strip()
-        folder_name = (act.get("folder_name") or "").strip()
-        if proj_name:
-            proj_line = f"Proyecto: {proj_name}" + (f" ({folder_name})" if folder_name else "")
-            title_html += f"<br/><font size='7.8' color='#64748B'>{escape(proj_line)}</font>"
+        if show_project_per_row:
+            proj_name = (act.get("project_name") or "").strip()
+            if proj_name:
+                title_html += f"<br/><font size='7.8' color='#64748B'>{escape('Proyecto: ' + proj_name)}</font>"
         notes = (act.get("notes") or "").strip()
         if notes:
             title_html += f"<br/><i><font size='7.8' color='#64748B'>{escape(notes)}</font></i>"
 
-        ev_raw = (act.get("evidence_link") or "").strip()
-        if ev_raw:
-            target = escape(build_hyperlink_target(ev_raw), quote=True)
-            ev_kind = classify_evidence(ev_raw)
-            if ev_kind == "url":
-                label = escape(truncate_text(ev_raw, 40))
-            else:
-                label = escape(truncate_text(Path(ev_raw).name or ev_raw, 40))
-            ev_html = f"<link href=\"{target}\"><font color='{LINK_BLUE}'><u>{label}</u></font></link>"
-        else:
+        ev_list = _get_activity_evidences(act)
+        if not ev_list:
             ev_html = "<font color='#64748B'>—</font>"
+        else:
+            links_html = []
+            for ev in ev_list:
+                target = escape(build_hyperlink_target(ev["url"]), quote=True)
+                label = escape(_evidence_link_text(ev, len(ev_list)))
+                links_html.append(f"<link href=\"{target}\"><font color='{LINK_BLUE}'><u>{label}</u></font></link>")
+            ev_html = "<br/>".join(links_html)
 
         detail_data.append(
             [
@@ -259,7 +280,7 @@ def export_activities_to_pdf(
             ]
         )
 
-    col_widths = [2.5 * cm, 8.9 * cm, 5.0 * cm, 4.6 * cm, usable_w - 21.0 * cm]
+    col_widths = [2.5 * cm, 9.8 * cm, 5.0 * cm, 4.8 * cm, usable_w - 22.1 * cm]
     detail_tbl = Table(detail_data, colWidths=col_widths, repeatRows=1)
     detail_cmds = [
         ("BACKGROUND", (0, 0), (-1, 0), NAVY),
@@ -277,7 +298,7 @@ def export_activities_to_pdf(
     detail_tbl.setStyle(TableStyle(detail_cmds))
     story.append(detail_tbl)
 
-    # 3. Resumen Ejecutivo (DESPUÉS DEL DETALLE)
+    # 3. Resumen Ejecutivo
     kpis = metadata.get("kpis") or {}
     total_count = int(kpis.get("total", len(activities)))
     project_count = int(kpis.get("project_count", 0))
@@ -335,8 +356,5 @@ def export_activities_to_pdf(
         cat_tbl.setStyle(TableStyle(cat_style_cmds))
         story.append(cat_tbl)
 
-    doc.build(
-        story,
-        canvasmaker=lambda *a, **kw: _NumberedCanvas(*a, author_name=author_name, **kw),
-    )
+    doc.build(story, canvasmaker=_NumberedCanvas)
     return dest

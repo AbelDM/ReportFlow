@@ -1,16 +1,24 @@
-"""Modales de configuración, gestión de carpetas/proyectos, categorías y respaldo BD."""
+"""Modales de configuración, carpetas, proyectos (con indicadores), categorías, nube y respaldo."""
 
 from __future__ import annotations
 
 from datetime import datetime
+from pathlib import Path
 from tkinter import filedialog, messagebox
 from typing import Any, Callable
 
 import customtkinter as ctk
+from PIL import Image
 
 from database.db_manager import DatabaseError, DatabaseManager
-from ui.theme import COLORS, center_window
-from utils.helpers import apply_window_icon, open_evidence
+from ui.theme import COLORS, DatePickerField, center_window
+from utils.helpers import (
+    apply_window_icon,
+    detect_cloud_folders,
+    open_evidence,
+    save_org_logo,
+    slugify_text,
+)
 from utils.reminders import compute_daily_schedule
 from utils.version import APP_VERSION, GITHUB_REPO
 
@@ -120,7 +128,7 @@ class QuickFolderDialog(ctk.CTkToplevel):
 
 
 class QuickProjectDialog(ctk.CTkToplevel):
-    """Diálogo rápido para crear o editar un proyecto dentro de una carpeta."""
+    """Diálogo completo para crear o editar un proyecto con sus detalles e indicadores/subindicadores."""
 
     def __init__(
         self,
@@ -133,85 +141,42 @@ class QuickProjectDialog(ctk.CTkToplevel):
     ) -> None:
         super().__init__(parent)
         self.db = db
-        self.project = project
+        self.project = self.db.get_project(int(project["id"])) if project else None
         self.on_saved = on_saved
 
         self._folders = self.db.list_folders()
         self._folder_map = {f["name"]: int(f["id"]) for f in self._folders}
+        self._slug_touched = bool(self.project and self.project.get("slug"))
+        # Indicadores pendientes cuando el proyecto es nuevo (aún sin ID en BD)
+        self._pending_indicators: list[dict[str, Any]] = []
+        self._parent_map: dict[str, int | str | None] = {}
 
-        self.title(("Editar Proyecto" if project else "Nuevo Proyecto") + " — ReportFlow")
-        self.resizable(False, False)
+        self.title(("Editar Proyecto" if self.project else "Nuevo Proyecto") + " — ReportFlow")
+        self.resizable(True, True)
+        self.minsize(640, 560)
         self.transient(parent)
         apply_window_icon(self)
 
-        container = ctk.CTkFrame(self, fg_color=COLORS["bg_card"], corner_radius=12)
-        container.pack(fill="both", expand=True, padx=14, pady=14)
+        wrapper = ctk.CTkFrame(self, fg_color=COLORS["bg_app"], corner_radius=0)
+        wrapper.pack(fill="both", expand=True)
 
-        ctk.CTkLabel(
-            container,
-            text="Carpeta *",
-            font=ctk.CTkFont(size=12, weight="bold"),
-            anchor="w",
-        ).pack(fill="x", padx=14, pady=(14, 4))
+        self.tabs = ctk.CTkTabview(wrapper, corner_radius=12)
+        self.tabs.pack(fill="both", expand=True, padx=14, pady=(10, 8))
+        self.tab_info = self.tabs.add("Datos del proyecto")
+        self.tab_ind = self.tabs.add("Indicadores y Subindicadores")
 
-        folder_names = list(self._folder_map.keys()) or ["(Crea una carpeta primero)"]
-        self.folder_menu = ctk.CTkOptionMenu(
-            container,
-            values=folder_names,
-            height=36,
-            corner_radius=8,
-        )
-        self.folder_menu.pack(fill="x", padx=14, pady=(0, 10))
+        self._build_info_tab(default_folder_id)
+        self._build_indicators_tab()
 
-        target_fid = project["folder_id"] if project else default_folder_id
-        if target_fid is not None:
-            for f in self._folders:
-                if int(f["id"]) == int(target_fid):
-                    self.folder_menu.set(f["name"])
-                    break
-
-        ctk.CTkLabel(
-            container,
-            text="Nombre del proyecto *",
-            font=ctk.CTkFont(size=12, weight="bold"),
-            anchor="w",
-        ).pack(fill="x", padx=14, pady=(2, 4))
-
-        self.name_entry = ctk.CTkEntry(
-            container,
-            placeholder_text="Ej. Campaña Loreto 2026",
-            height=36,
-            corner_radius=8,
-        )
-        self.name_entry.pack(fill="x", padx=14, pady=(0, 10))
-
-        ctk.CTkLabel(
-            container,
-            text="Descripción (opcional)",
-            font=ctk.CTkFont(size=12, weight="bold"),
-            anchor="w",
-        ).pack(fill="x", padx=14, pady=(2, 4))
-
-        self.desc_entry = ctk.CTkEntry(
-            container,
-            placeholder_text="Breve descripción del proyecto",
-            height=36,
-            corner_radius=8,
-        )
-        self.desc_entry.pack(fill="x", padx=14, pady=(0, 16))
-
-        if project:
-            self.name_entry.insert(0, project.get("name", ""))
-            self.desc_entry.insert(0, project.get("description", ""))
-
-        btns = ctk.CTkFrame(container, fg_color="transparent")
-        btns.pack(fill="x", padx=14, pady=(0, 14))
+        footer = ctk.CTkFrame(wrapper, fg_color="transparent")
+        footer.pack(fill="x", padx=14, pady=(0, 14))
 
         ctk.CTkButton(
-            btns,
+            footer,
             text="Cancelar",
-            width=96,
-            height=34,
+            width=104,
+            height=36,
+            corner_radius=8,
             fg_color=COLORS["bg_hover"],
             hover_color=COLORS["bg_active"],
             text_color=COLORS["text_primary"],
@@ -219,18 +184,260 @@ class QuickProjectDialog(ctk.CTkToplevel):
         ).pack(side="right", padx=(8, 0))
 
         ctk.CTkButton(
-            btns,
-            text="Guardar",
-            width=110,
-            height=34,
+            footer,
+            text="Guardar proyecto",
+            width=155,
+            height=36,
+            corner_radius=8,
+            font=ctk.CTkFont(size=13, weight="bold"),
             fg_color=COLORS["primary"],
             hover_color=COLORS["primary_hover"],
             command=self._save,
         ).pack(side="right")
 
-        center_window(self, 460, 320, parent)
+        center_window(self, 680, 610, parent)
         self.grab_set()
         self.name_entry.focus_set()
+
+    def _build_info_tab(self, default_folder_id: int | None) -> None:
+        form = ctk.CTkScrollableFrame(self.tab_info, fg_color=COLORS["bg_card"], corner_radius=10)
+        form.pack(fill="both", expand=True, padx=6, pady=6)
+        form.grid_columnconfigure(0, weight=1)
+        form.grid_columnconfigure(1, weight=1)
+
+        ctk.CTkLabel(form, text="Carpeta *", font=ctk.CTkFont(size=12, weight="bold"), anchor="w").grid(
+            row=0, column=0, columnspan=2, sticky="ew", padx=12, pady=(10, 4)
+        )
+        folder_names = list(self._folder_map.keys()) or ["(Crea una carpeta primero)"]
+        self.folder_menu = ctk.CTkOptionMenu(form, values=folder_names, height=34, corner_radius=8)
+        self.folder_menu.grid(row=1, column=0, columnspan=2, sticky="ew", padx=12, pady=(0, 10))
+
+        target_fid = self.project["folder_id"] if self.project else default_folder_id
+        if target_fid is not None:
+            for f in self._folders:
+                if int(f["id"]) == int(target_fid):
+                    self.folder_menu.set(f["name"])
+                    break
+
+        ctk.CTkLabel(form, text="Nombre del proyecto *", font=ctk.CTkFont(size=12, weight="bold"), anchor="w").grid(
+            row=2, column=0, sticky="ew", padx=(12, 6), pady=(2, 4)
+        )
+        ctk.CTkLabel(
+            form, text="Nombre abreviado / Slug *", font=ctk.CTkFont(size=12, weight="bold"), anchor="w"
+        ).grid(row=2, column=1, sticky="ew", padx=(6, 12), pady=(2, 4))
+
+        self.name_entry = ctk.CTkEntry(form, placeholder_text="Ej. Proyecto Comunidades Loreto 2026", height=34, corner_radius=8)
+        self.name_entry.grid(row=3, column=0, sticky="ew", padx=(12, 6), pady=(0, 10))
+        self.name_entry.bind("<KeyRelease>", self._auto_suggest_slug)
+
+        self.slug_entry = ctk.CTkEntry(form, placeholder_text="Ej. LORETO-2026", height=34, corner_radius=8)
+        self.slug_entry.grid(row=3, column=1, sticky="ew", padx=(6, 12), pady=(0, 10))
+        self.slug_entry.bind("<KeyRelease>", lambda _e: setattr(self, "_slug_touched", True))
+
+        ctk.CTkLabel(form, text="Coordinador del proyecto", font=ctk.CTkFont(size=12, weight="bold"), anchor="w").grid(
+            row=4, column=0, sticky="ew", padx=(12, 6), pady=(2, 4)
+        )
+        ctk.CTkLabel(form, text="Lugar(es) de intervención", font=ctk.CTkFont(size=12, weight="bold"), anchor="w").grid(
+            row=4, column=1, sticky="ew", padx=(6, 12), pady=(2, 4)
+        )
+
+        self.coord_entry = ctk.CTkEntry(form, placeholder_text="Nombre del coordinador", height=34, corner_radius=8)
+        self.coord_entry.grid(row=5, column=0, sticky="ew", padx=(12, 6), pady=(0, 10))
+
+        self.loc_entry = ctk.CTkEntry(form, placeholder_text="Ej. Iquitos, Nauta, Requena", height=34, corner_radius=8)
+        self.loc_entry.grid(row=5, column=1, sticky="ew", padx=(6, 12), pady=(0, 10))
+
+        ctk.CTkLabel(form, text="Fecha de inicio", font=ctk.CTkFont(size=12, weight="bold"), anchor="w").grid(
+            row=6, column=0, sticky="ew", padx=(12, 6), pady=(2, 4)
+        )
+        ctk.CTkLabel(form, text="Fecha final", font=ctk.CTkFont(size=12, weight="bold"), anchor="w").grid(
+            row=6, column=1, sticky="ew", padx=(6, 12), pady=(2, 4)
+        )
+
+        self.start_picker = DatePickerField(
+            form,
+            initial_iso=self.project.get("start_date", "") if self.project else "",
+            allow_clear=True,
+            width=220,
+        )
+        self.start_picker.grid(row=7, column=0, sticky="ew", padx=(12, 6), pady=(0, 10))
+
+        self.end_picker = DatePickerField(
+            form,
+            initial_iso=self.project.get("end_date", "") if self.project else "",
+            allow_clear=True,
+            width=220,
+        )
+        self.end_picker.grid(row=7, column=1, sticky="ew", padx=(6, 12), pady=(0, 10))
+
+        ctk.CTkLabel(form, text="Descripción (opcional)", font=ctk.CTkFont(size=12, weight="bold"), anchor="w").grid(
+            row=8, column=0, columnspan=2, sticky="ew", padx=12, pady=(2, 4)
+        )
+        self.desc_entry = ctk.CTkEntry(form, placeholder_text="Objetivo o notas del proyecto", height=34, corner_radius=8)
+        self.desc_entry.grid(row=9, column=0, columnspan=2, sticky="ew", padx=12, pady=(0, 12))
+
+        if self.project:
+            self.name_entry.insert(0, self.project.get("name", ""))
+            self.slug_entry.insert(0, self.project.get("slug", ""))
+            self.coord_entry.insert(0, self.project.get("coordinator", ""))
+            self.loc_entry.insert(0, self.project.get("locations", ""))
+            self.desc_entry.insert(0, self.project.get("description", ""))
+
+    def _auto_suggest_slug(self, _event=None) -> None:
+        if self._slug_touched:
+            return
+        suggested = slugify_text(self.name_entry.get())
+        self.slug_entry.delete(0, "end")
+        self.slug_entry.insert(0, suggested)
+
+    def _build_indicators_tab(self) -> None:
+        top = ctk.CTkFrame(self.tab_ind, fg_color=COLORS["bg_card"], corner_radius=10)
+        top.pack(fill="x", padx=6, pady=(6, 8))
+        top.grid_columnconfigure(1, weight=1)
+
+        ctk.CTkLabel(
+            top,
+            text="Agrega indicadores y subindicadores propios de este proyecto",
+            font=ctk.CTkFont(size=12, weight="bold"),
+            anchor="w",
+        ).grid(row=0, column=0, columnspan=3, sticky="ew", padx=12, pady=(10, 6))
+
+        ctk.CTkLabel(top, text="Código / N°", font=ctk.CTkFont(size=11, weight="bold"), anchor="w").grid(
+            row=1, column=0, sticky="ew", padx=(12, 6)
+        )
+        ctk.CTkLabel(top, text="Nombre del indicador o subindicador *", font=ctk.CTkFont(size=11, weight="bold"), anchor="w").grid(
+            row=1, column=1, columnspan=2, sticky="ew", padx=(4, 12)
+        )
+
+        self.ind_code_entry = ctk.CTkEntry(top, placeholder_text="Ej. IND-1 o 1.1", width=110, height=34, corner_radius=8)
+        self.ind_code_entry.grid(row=2, column=0, sticky="ew", padx=(12, 6), pady=(2, 6))
+
+        self.ind_name_entry = ctk.CTkEntry(top, placeholder_text="Nombre del indicador o subindicador...", height=34, corner_radius=8)
+        self.ind_name_entry.grid(row=2, column=1, columnspan=2, sticky="ew", padx=(4, 12), pady=(2, 6))
+
+        ctk.CTkLabel(top, text="Nivel / Padre:", font=ctk.CTkFont(size=11, weight="bold"), anchor="w").grid(
+            row=3, column=0, sticky="w", padx=(12, 6), pady=(0, 10)
+        )
+        self.ind_parent_menu = ctk.CTkOptionMenu(top, values=["Indicador principal"], height=32, corner_radius=8)
+        self.ind_parent_menu.grid(row=3, column=1, sticky="ew", padx=4, pady=(0, 10))
+
+        ctk.CTkButton(
+            top,
+            text="+ Agregar",
+            width=96,
+            height=32,
+            corner_radius=8,
+            font=ctk.CTkFont(size=12, weight="bold"),
+            fg_color=COLORS["sky_soft"],
+            hover_color=COLORS["bg_active"],
+            text_color=COLORS["sky"],
+            command=self._add_indicator,
+        ).grid(row=3, column=2, sticky="e", padx=(6, 12), pady=(0, 10))
+
+        self.ind_scroll = ctk.CTkScrollableFrame(self.tab_ind, fg_color=COLORS["bg_card"], corner_radius=10)
+        self.ind_scroll.pack(fill="both", expand=True, padx=6, pady=(0, 6))
+        self._refresh_indicators()
+
+    def _current_indicators(self) -> list[dict[str, Any]]:
+        if self.project:
+            return self.db.list_project_indicators(int(self.project["id"]))
+        return list(self._pending_indicators)
+
+    def _refresh_indicators(self) -> None:
+        for child in self.ind_scroll.winfo_children():
+            child.destroy()
+
+        items = self._current_indicators()
+        self._parent_map = {"Indicador principal": None}
+        parent_options = ["Indicador principal"]
+        for item in items:
+            if item.get("parent_id") is None:
+                lbl = f"Subindicador de: {item['display_label']}"
+                self._parent_map[lbl] = item["id"]
+                parent_options.append(lbl)
+        self.ind_parent_menu.configure(values=parent_options)
+        if self.ind_parent_menu.get() not in parent_options:
+            self.ind_parent_menu.set("Indicador principal")
+
+        if not items:
+            ctk.CTkLabel(
+                self.ind_scroll,
+                text="Aún no hay indicadores en este proyecto.\nAgrega indicadores y subindicadores arriba para seleccionarlos al registrar actividades.",
+                font=ctk.CTkFont(size=12),
+                text_color=COLORS["text_muted"],
+                justify="center",
+            ).pack(pady=24)
+            return
+
+        for idx, ind in enumerate(items):
+            is_sub = ind.get("parent_id") is not None
+            row = ctk.CTkFrame(
+                self.ind_scroll,
+                fg_color=COLORS["bg_card_alt"] if idx % 2 else COLORS["bg_card"],
+                corner_radius=8,
+            )
+            row.pack(fill="x", padx=(24 if is_sub else 6, 6), pady=2)
+
+            ctk.CTkLabel(
+                row,
+                text=ind["display_label"],
+                font=ctk.CTkFont(size=12, weight="normal" if is_sub else "bold"),
+                text_color=COLORS["text_secondary"] if is_sub else COLORS["text_primary"],
+                anchor="w",
+            ).pack(side="left", fill="x", expand=True, padx=10, pady=7)
+
+            ctk.CTkButton(
+                row,
+                text="🗑",
+                width=30,
+                height=26,
+                corner_radius=6,
+                fg_color="transparent",
+                hover_color=COLORS["bg_hover"],
+                text_color=COLORS["danger"],
+                command=lambda _id=ind["id"]: self._delete_indicator(_id),
+            ).pack(side="right", padx=6)
+
+    def _add_indicator(self) -> None:
+        code = self.ind_code_entry.get().strip()
+        name = self.ind_name_entry.get().strip()
+        if not name:
+            messagebox.showwarning("Indicador", "Ingresa el nombre del indicador o subindicador.", parent=self)
+            return
+        parent_ref = self._parent_map.get(self.ind_parent_menu.get())
+
+        if self.project:
+            self.db.create_project_indicator(
+                int(self.project["id"]),
+                name,
+                code=code,
+                parent_id=int(parent_ref) if parent_ref is not None else None,
+            )
+        else:
+            temp_id = f"tmp_{len(self._pending_indicators) + 1}"
+            base = f"{code} — {name}" if code else name
+            self._pending_indicators.append(
+                {
+                    "id": temp_id,
+                    "parent_id": parent_ref,
+                    "code": code,
+                    "name": name,
+                    "display_label": f"↳ {base}" if parent_ref else base,
+                }
+            )
+
+        self.ind_code_entry.delete(0, "end")
+        self.ind_name_entry.delete(0, "end")
+        self._refresh_indicators()
+
+    def _delete_indicator(self, ind_id: Any) -> None:
+        if self.project:
+            self.db.delete_project_indicator(int(ind_id))
+        else:
+            self._pending_indicators = [
+                i for i in self._pending_indicators if i["id"] != ind_id and i.get("parent_id") != ind_id
+            ]
+        self._refresh_indicators()
 
     def _save(self) -> None:
         folder_id = self._folder_map.get(self.folder_menu.get())
@@ -242,13 +449,52 @@ class QuickProjectDialog(ctk.CTkToplevel):
             )
             return
         name = self.name_entry.get().strip()
+        slug = self.slug_entry.get().strip()
+        coord = self.coord_entry.get().strip()
+        locs = self.loc_entry.get().strip()
+        start_iso = self.start_picker.get_iso_or_empty()
+        end_iso = self.end_picker.get_iso_or_empty()
         desc = self.desc_entry.get().strip()
+
         try:
             if self.project:
-                self.db.update_project(int(self.project["id"]), folder_id, name, desc)
+                self.db.update_project(
+                    int(self.project["id"]),
+                    folder_id,
+                    name,
+                    desc,
+                    slug=slug,
+                    coordinator=coord,
+                    locations=locs,
+                    start_date=start_iso,
+                    end_date=end_iso,
+                )
                 saved_id = int(self.project["id"])
             else:
-                saved_id = self.db.create_project(folder_id, name, desc)
+                saved_id = self.db.create_project(
+                    folder_id,
+                    name,
+                    desc,
+                    slug=slug,
+                    coordinator=coord,
+                    locations=locs,
+                    start_date=start_iso,
+                    end_date=end_iso,
+                )
+                # Persistir indicadores/subindicadores agregados en memoria
+                tmp_to_real: dict[str, int] = {}
+                for ind in self._pending_indicators:
+                    if ind.get("parent_id") is None:
+                        real_id = self.db.create_project_indicator(
+                            saved_id, ind["name"], code=ind["code"], parent_id=None
+                        )
+                        tmp_to_real[str(ind["id"])] = real_id
+                for ind in self._pending_indicators:
+                    if ind.get("parent_id") is not None:
+                        real_parent = tmp_to_real.get(str(ind["parent_id"]))
+                        self.db.create_project_indicator(
+                            saved_id, ind["name"], code=ind["code"], parent_id=real_parent
+                        )
         except DatabaseError as exc:
             messagebox.showwarning("Validación", str(exc), parent=self)
             return
@@ -259,7 +505,7 @@ class QuickProjectDialog(ctk.CTkToplevel):
 
 
 class SettingsModal(ctk.CTkToplevel):
-    """Ventana unificada de Configuración, Carpetas/Proyectos, Categorías y Respaldo."""
+    """Ventana unificada de Configuración, Logo, Recordatorios, Carpetas/Proyectos, Categorías, Nube y Respaldo."""
 
     def __init__(
         self,
@@ -280,10 +526,11 @@ class SettingsModal(ctk.CTkToplevel):
         self.on_check_updates = on_check_updates
         self.on_reminders_changed = on_reminders_changed
         self.on_test_reminder = on_test_reminder
+        self._logo_preview_img: ctk.CTkImage | None = None
 
         self.title("Configuración y Gestión — ReportFlow")
         self.resizable(True, True)
-        self.minsize(740, 560)
+        self.minsize(780, 600)
         self.transient(parent)
         apply_window_icon(self)
 
@@ -297,7 +544,7 @@ class SettingsModal(ctk.CTkToplevel):
         self.tab_reminders = self.tabview.add("Recordatorios")
         self.tab_org = self.tabview.add("Carpetas y Proyectos")
         self.tab_categories = self.tabview.add("Categorías")
-        self.tab_backup = self.tabview.add("Respaldo BD")
+        self.tab_backup = self.tabview.add("Nube y Respaldo")
 
         self._build_general_tab()
         self._build_reminders_tab()
@@ -305,8 +552,10 @@ class SettingsModal(ctk.CTkToplevel):
         self._build_categories_tab()
         self._build_backup_tab()
 
-        if initial_tab in {"General", "Recordatorios", "Carpetas y Proyectos", "Categorías", "Respaldo BD"}:
-            self.tabview.set(initial_tab)
+        tab_alias = {"Respaldo BD": "Nube y Respaldo"}
+        target_tab = tab_alias.get(initial_tab, initial_tab)
+        if target_tab in {"General", "Recordatorios", "Carpetas y Proyectos", "Categorías", "Nube y Respaldo"}:
+            self.tabview.set(target_tab)
 
         footer = ctk.CTkFrame(wrapper, fg_color="transparent")
         footer.pack(fill="x", padx=16, pady=(0, 12))
@@ -321,7 +570,7 @@ class SettingsModal(ctk.CTkToplevel):
             command=self.destroy,
         ).pack(side="right")
 
-        center_window(self, 780, 580, parent)
+        center_window(self, 820, 640, parent)
         self.grab_set()
         self.focus_force()
 
@@ -330,12 +579,12 @@ class SettingsModal(ctk.CTkToplevel):
             self.on_data_changed()
 
     # ------------------------------------------------------------------
-    # Tab 1: General
+    # Tab 1: General + Logo de empresa/organización + Actualizaciones
     # ------------------------------------------------------------------
     def _build_general_tab(self) -> None:
         settings = self.db.get_all_settings()
 
-        card = ctk.CTkFrame(self.tab_general, fg_color=COLORS["bg_card"], corner_radius=10)
+        card = ctk.CTkScrollableFrame(self.tab_general, fg_color=COLORS["bg_card"], corner_radius=10)
         card.pack(fill="both", expand=True, padx=8, pady=8)
 
         fields = [
@@ -348,37 +597,87 @@ class SettingsModal(ctk.CTkToplevel):
 
         for label, key, placeholder in fields:
             ctk.CTkLabel(
-                card,
-                text=label,
-                font=ctk.CTkFont(size=12, weight="bold"),
-                anchor="w",
-            ).pack(fill="x", padx=18, pady=(14, 4))
-            entry = ctk.CTkEntry(card, placeholder_text=placeholder, height=36, corner_radius=8)
+                card, text=label, font=ctk.CTkFont(size=12, weight="bold"), anchor="w"
+            ).pack(fill="x", padx=16, pady=(10, 4))
+            entry = ctk.CTkEntry(card, placeholder_text=placeholder, height=34, corner_radius=8)
             entry.insert(0, settings.get(key, ""))
-            entry.pack(fill="x", padx=18)
+            entry.pack(fill="x", padx=16)
             self._setting_entries[key] = entry
 
+        # Logo de empresa u organización para informes
         ctk.CTkLabel(
             card,
-            text="Tema de la interfaz",
+            text="Logo de la empresa / organización (aparece en la esquina de Word, PDF y Excel)",
             font=ctk.CTkFont(size=12, weight="bold"),
             anchor="w",
-        ).pack(fill="x", padx=18, pady=(16, 4))
+        ).pack(fill="x", padx=16, pady=(14, 6))
 
-        self.theme_menu = ctk.CTkOptionMenu(
-            card,
-            values=["Claro", "Oscuro"],
-            height=36,
-            width=180,
+        logo_row = ctk.CTkFrame(card, fg_color=COLORS["bg_card_alt"], corner_radius=10)
+        logo_row.pack(fill="x", padx=16, pady=(0, 8))
+
+        self.logo_preview_label = ctk.CTkLabel(
+            logo_row,
+            text="Sin logo",
+            width=120,
+            height=54,
+            fg_color=COLORS["bg_card"],
             corner_radius=8,
+            font=ctk.CTkFont(size=11),
+            text_color=COLORS["text_muted"],
         )
-        self.theme_menu.set("Oscuro" if settings.get("theme", "Light").lower() == "dark" else "Claro")
-        self.theme_menu.pack(anchor="w", padx=18)
+        self.logo_preview_label.pack(side="left", padx=10, pady=8)
 
-        ctk.CTkFrame(card, height=1, fg_color=COLORS["border"]).pack(fill="x", padx=18, pady=(18, 12))
+        logo_btns = ctk.CTkFrame(logo_row, fg_color="transparent")
+        logo_btns.pack(side="left", fill="x", expand=True, padx=6)
+
+        self.logo_status_label = ctk.CTkLabel(
+            logo_btns,
+            text="Sube una imagen PNG o JPG con el logo institucional.",
+            font=ctk.CTkFont(size=11),
+            text_color=COLORS["text_secondary"],
+            anchor="w",
+        )
+        self.logo_status_label.pack(fill="x", pady=(0, 6))
+
+        b_row = ctk.CTkFrame(logo_btns, fg_color="transparent")
+        b_row.pack(fill="x")
+        ctk.CTkButton(
+            b_row,
+            text="🖼  Subir logo",
+            width=126,
+            height=30,
+            corner_radius=8,
+            fg_color=COLORS["navy"],
+            hover_color=COLORS["navy_hover"],
+            command=self._upload_org_logo,
+        ).pack(side="left")
+
+        ctk.CTkButton(
+            b_row,
+            text="Quitar logo",
+            width=96,
+            height=30,
+            corner_radius=8,
+            fg_color=COLORS["bg_hover"],
+            hover_color=COLORS["bg_active"],
+            text_color=COLORS["danger"],
+            command=self._clear_org_logo,
+        ).pack(side="left", padx=(8, 0))
+
+        self._refresh_logo_preview(settings.get("org_logo_path", ""))
+
+        ctk.CTkLabel(
+            card, text="Tema de la interfaz", font=ctk.CTkFont(size=12, weight="bold"), anchor="w"
+        ).pack(fill="x", padx=16, pady=(12, 4))
+
+        self.theme_menu = ctk.CTkOptionMenu(card, values=["Claro", "Oscuro"], height=34, width=180, corner_radius=8)
+        self.theme_menu.set("Oscuro" if settings.get("theme", "Light").lower() == "dark" else "Claro")
+        self.theme_menu.pack(anchor="w", padx=16)
+
+        ctk.CTkFrame(card, height=1, fg_color=COLORS["border"]).pack(fill="x", padx=16, pady=(14, 10))
 
         update_row = ctk.CTkFrame(card, fg_color="transparent")
-        update_row.pack(fill="x", padx=18, pady=(0, 8))
+        update_row.pack(fill="x", padx=16, pady=(0, 8))
 
         version_box = ctk.CTkFrame(update_row, fg_color="transparent")
         version_box.pack(side="left", fill="x", expand=True)
@@ -418,14 +717,65 @@ class SettingsModal(ctk.CTkToplevel):
             fg_color=COLORS["primary"],
             hover_color=COLORS["primary_hover"],
             command=self._save_general_settings,
-        ).pack(anchor="e", padx=18, pady=(14, 16))
+        ).pack(anchor="e", padx=16, pady=(12, 14))
+
+    def _refresh_logo_preview(self, logo_path_str: str) -> None:
+        p = Path(logo_path_str) if logo_path_str else None
+        if p and p.exists() and p.is_file():
+            try:
+                pil = Image.open(p)
+                pil.thumbnail((110, 48))
+                self._logo_preview_img = ctk.CTkImage(light_image=pil, dark_image=pil, size=pil.size)
+                self.logo_preview_label.configure(image=self._logo_preview_img, text="")
+                self.logo_status_label.configure(text=f"Logo cargado: {p.name}")
+                return
+            except Exception:
+                pass
+        self._logo_preview_img = None
+        self.logo_preview_label.configure(image=None, text="Sin logo")
+        self.logo_status_label.configure(text="Sube una imagen PNG o JPG con el logo institucional.")
+
+    def _upload_org_logo(self) -> None:
+        selected = filedialog.askopenfilename(
+            parent=self,
+            title="Seleccionar logo de empresa u organización",
+            filetypes=[("Imágenes", "*.png *.jpg *.jpeg *.webp"), ("Todos los archivos", "*.*")],
+        )
+        if not selected:
+            return
+        try:
+            saved = save_org_logo(selected)
+            self.db.set_setting("org_logo_path", str(saved))
+            self._refresh_logo_preview(str(saved))
+        except Exception as exc:
+            messagebox.showerror("Error al cargar logo", str(exc), parent=self)
+
+    def _clear_org_logo(self) -> None:
+        self.db.set_setting("org_logo_path", "")
+        self._refresh_logo_preview("")
 
     def _trigger_update_check(self) -> None:
         if self.on_check_updates:
             self.on_check_updates(self)
 
+    def _save_general_settings(self) -> None:
+        theme_mode = "Dark" if self.theme_menu.get() == "Oscuro" else "Light"
+        updates = {
+            "org_name": self._setting_entries["org_name"].get().strip(),
+            "author_name": self._setting_entries["author_name"].get().strip() or "Abel Daza",
+            "author_role": self._setting_entries["author_role"].get().strip(),
+            "default_report_title": self._setting_entries["default_report_title"].get().strip()
+            or "Informe de Actividades",
+            "theme": theme_mode,
+        }
+        self.db.update_settings(updates)
+        if self.on_theme_changed:
+            self.on_theme_changed(theme_mode)
+        self._notify_change()
+        messagebox.showinfo("Guardado", "Configuración actualizada correctamente.", parent=self)
+
     # ------------------------------------------------------------------
-    # Tab 1B: Recordatorios diarios
+    # Tab 2: Recordatorios diarios (con sonido)
     # ------------------------------------------------------------------
     def _build_reminders_tab(self) -> None:
         settings = self.db.get_all_settings()
@@ -443,22 +793,35 @@ class SettingsModal(ctk.CTkToplevel):
 
         ctk.CTkLabel(
             card,
-            text="ReportFlow te preguntará durante el día si tienes alguna actividad nueva por registrar.",
+            text="ReportFlow te avisará con sonido durante el día si aún no registras actividades, y podrás omitirlo si no tienes nada hoy.",
             font=ctk.CTkFont(size=12),
             text_color=COLORS["text_secondary"],
             anchor="w",
         ).pack(fill="x", padx=18, pady=(0, 12))
 
+        toggles = ctk.CTkFrame(card, fg_color="transparent")
+        toggles.pack(fill="x", padx=18, pady=(0, 12))
+
         self.rem_enabled_var = ctk.BooleanVar(
             value=str(settings.get("reminders_enabled", "1")).strip() in {"1", "true", "True"}
         )
         ctk.CTkSwitch(
-            card,
+            toggles,
             text="Activar notificaciones diarias",
             variable=self.rem_enabled_var,
             font=ctk.CTkFont(size=12, weight="bold"),
             command=self._update_reminder_preview,
-        ).pack(anchor="w", padx=18, pady=(0, 14))
+        ).pack(side="left")
+
+        self.rem_sound_var = ctk.BooleanVar(
+            value=str(settings.get("reminders_sound", "1")).strip() in {"1", "true", "True"}
+        )
+        ctk.CTkSwitch(
+            toggles,
+            text="Reproducir sonido",
+            variable=self.rem_sound_var,
+            font=ctk.CTkFont(size=12, weight="bold"),
+        ).pack(side="left", padx=(24, 0))
 
         grid_box = ctk.CTkFrame(card, fg_color="transparent")
         grid_box.pack(fill="x", padx=18, pady=(0, 10))
@@ -466,15 +829,15 @@ class SettingsModal(ctk.CTkToplevel):
         grid_box.grid_columnconfigure(1, weight=1)
         grid_box.grid_columnconfigure(2, weight=1)
 
-        ctk.CTkLabel(
-            grid_box, text="Veces al día", font=ctk.CTkFont(size=12, weight="bold"), anchor="w"
-        ).grid(row=0, column=0, sticky="ew", padx=(0, 8), pady=(0, 4))
-        ctk.CTkLabel(
-            grid_box, text="Hora inicio (HH:MM)", font=ctk.CTkFont(size=12, weight="bold"), anchor="w"
-        ).grid(row=0, column=1, sticky="ew", padx=4, pady=(0, 4))
-        ctk.CTkLabel(
-            grid_box, text="Hora fin (HH:MM)", font=ctk.CTkFont(size=12, weight="bold"), anchor="w"
-        ).grid(row=0, column=2, sticky="ew", padx=(8, 0), pady=(0, 4))
+        ctk.CTkLabel(grid_box, text="Veces al día", font=ctk.CTkFont(size=12, weight="bold"), anchor="w").grid(
+            row=0, column=0, sticky="ew", padx=(0, 8), pady=(0, 4)
+        )
+        ctk.CTkLabel(grid_box, text="Hora inicio (HH:MM)", font=ctk.CTkFont(size=12, weight="bold"), anchor="w").grid(
+            row=0, column=1, sticky="ew", padx=4, pady=(0, 4)
+        )
+        ctk.CTkLabel(grid_box, text="Hora fin (HH:MM)", font=ctk.CTkFont(size=12, weight="bold"), anchor="w").grid(
+            row=0, column=2, sticky="ew", padx=(8, 0), pady=(0, 4)
+        )
 
         self.rem_count_menu = ctk.CTkOptionMenu(
             grid_box,
@@ -576,6 +939,7 @@ class SettingsModal(ctk.CTkToplevel):
         self.db.update_settings(
             {
                 "reminders_enabled": "1" if self.rem_enabled_var.get() else "0",
+                "reminders_sound": "1" if self.rem_sound_var.get() else "0",
                 "reminders_per_day": self.rem_count_menu.get(),
                 "reminders_start_hour": self.rem_start_entry.get().strip() or "09:00",
                 "reminders_end_hour": self.rem_end_entry.get().strip() or "18:00",
@@ -587,24 +951,8 @@ class SettingsModal(ctk.CTkToplevel):
             self.on_reminders_changed()
         messagebox.showinfo("Recordatorios guardados", "Tu programación de recordatorios fue actualizada.", parent=self)
 
-    def _save_general_settings(self) -> None:
-        theme_mode = "Dark" if self.theme_menu.get() == "Oscuro" else "Light"
-        updates = {
-            "org_name": self._setting_entries["org_name"].get().strip(),
-            "author_name": self._setting_entries["author_name"].get().strip() or "Abel Daza",
-            "author_role": self._setting_entries["author_role"].get().strip(),
-            "default_report_title": self._setting_entries["default_report_title"].get().strip()
-            or "Informe de Actividades",
-            "theme": theme_mode,
-        }
-        self.db.update_settings(updates)
-        if self.on_theme_changed:
-            self.on_theme_changed(theme_mode)
-        self._notify_change()
-        messagebox.showinfo("Guardado", "Configuración actualizada correctamente.", parent=self)
-
     # ------------------------------------------------------------------
-    # Tab 2: Carpetas y Proyectos
+    # Tab 3: Carpetas y Proyectos
     # ------------------------------------------------------------------
     def _build_org_tab(self) -> None:
         toolbar = ctk.CTkFrame(self.tab_org, fg_color="transparent")
@@ -704,9 +1052,10 @@ class SettingsModal(ctk.CTkToplevel):
                 for proj in projects:
                     prow = ctk.CTkFrame(f_card, fg_color="transparent")
                     prow.pack(fill="x", padx=(24, 12), pady=2)
+                    slug_txt = f" [{proj['slug']}]" if proj.get("slug") else ""
                     ctk.CTkLabel(
                         prow,
-                        text=f"↳ {proj['name']} ({proj['activity_count']} actividades)",
+                        text=f"↳ {proj['name']}{slug_txt}  ({proj['activity_count']} act. · {proj['indicator_count']} ind.)",
                         font=ctk.CTkFont(size=12),
                         text_color=COLORS["text_secondary"],
                         anchor="w",
@@ -790,7 +1139,7 @@ class SettingsModal(ctk.CTkToplevel):
         self._notify_change()
 
     # ------------------------------------------------------------------
-    # Tab 3: Categorías
+    # Tab 4: Categorías
     # ------------------------------------------------------------------
     def _build_categories_tab(self) -> None:
         add_row = ctk.CTkFrame(self.tab_categories, fg_color="transparent")
@@ -817,9 +1166,7 @@ class SettingsModal(ctk.CTkToplevel):
         ).pack(side="left", padx=(8, 0))
 
         self.cat_scroll = ctk.CTkScrollableFrame(
-            self.tab_categories,
-            fg_color=COLORS["bg_card"],
-            corner_radius=10,
+            self.tab_categories, fg_color=COLORS["bg_card"], corner_radius=10
         )
         self.cat_scroll.pack(fill="both", expand=True, padx=8, pady=(0, 8))
         self._refresh_categories_list()
@@ -907,65 +1254,114 @@ class SettingsModal(ctk.CTkToplevel):
             messagebox.showwarning("No se pudo eliminar", str(exc), parent=self)
 
     # ------------------------------------------------------------------
-    # Tab 4: Respaldo y Restauración de BD
+    # Tab 5: Sincronización en la Nube (Google Drive / OneDrive) y Respaldo BD
     # ------------------------------------------------------------------
     def _build_backup_tab(self) -> None:
-        card = ctk.CTkFrame(self.tab_backup, fg_color=COLORS["bg_card"], corner_radius=10)
+        settings = self.db.get_all_settings()
+        card = ctk.CTkScrollableFrame(self.tab_backup, fg_color=COLORS["bg_card"], corner_radius=10)
         card.pack(fill="both", expand=True, padx=8, pady=8)
+
+        # Sección Nube
+        ctk.CTkLabel(
+            card,
+            text="☁  Sincronización de informes en la nube (Google Drive / OneDrive / Dropbox)",
+            font=ctk.CTkFont(size=13, weight="bold"),
+            anchor="w",
+        ).pack(fill="x", padx=16, pady=(14, 4))
 
         ctk.CTkLabel(
             card,
-            text="Ubicación actual de la base de datos SQLite",
-            font=ctk.CTkFont(size=13, weight="bold"),
+            text="Selecciona tu carpeta sincronizada en la nube para guardar automáticamente una copia de cada informe Word, PDF o Excel generado.",
+            font=ctk.CTkFont(size=11),
+            text_color=COLORS["text_secondary"],
             anchor="w",
-        ).pack(fill="x", padx=18, pady=(18, 4))
+        ).pack(fill="x", padx=16, pady=(0, 8))
 
-        path_box = ctk.CTkEntry(card, height=36, corner_radius=8)
-        path_box.insert(0, str(self.db.db_path))
-        path_box.configure(state="readonly")
-        path_box.pack(fill="x", padx=18, pady=(0, 8))
+        cloud_row = ctk.CTkFrame(card, fg_color="transparent")
+        cloud_row.pack(fill="x", padx=16, pady=(0, 8))
+
+        self.cloud_dir_entry = ctk.CTkEntry(
+            cloud_row,
+            placeholder_text="Ej. G:\\Mi unidad  o  C:\\Users\\...\\OneDrive",
+            height=34,
+            corner_radius=8,
+        )
+        self.cloud_dir_entry.insert(0, settings.get("cloud_sync_dir", ""))
+        self.cloud_dir_entry.pack(side="left", fill="x", expand=True)
 
         ctk.CTkButton(
-            card,
-            text="Abrir carpeta de datos",
-            width=180,
+            cloud_row,
+            text="Examinar",
+            width=84,
             height=34,
+            corner_radius=8,
             fg_color=COLORS["bg_hover"],
             hover_color=COLORS["bg_active"],
             text_color=COLORS["text_primary"],
-            command=lambda: open_evidence(str(self.db.db_path.parent)),
-        ).pack(anchor="w", padx=18, pady=(0, 18))
+            command=self._browse_cloud_dir,
+        ).pack(side="left", padx=(6, 0))
 
-        ctk.CTkFrame(card, height=1, fg_color=COLORS["border"]).pack(fill="x", padx=18, pady=6)
+        ctk.CTkButton(
+            cloud_row,
+            text="Detectar",
+            width=82,
+            height=34,
+            corner_radius=8,
+            fg_color=COLORS["sky_soft"],
+            hover_color=COLORS["bg_active"],
+            text_color=COLORS["sky"],
+            command=self._auto_detect_cloud,
+        ).pack(side="left", padx=(6, 0))
 
+        cloud_opts = ctk.CTkFrame(card, fg_color="transparent")
+        cloud_opts.pack(fill="x", padx=16, pady=(0, 10))
+
+        self.cloud_auto_var = ctk.BooleanVar(
+            value=str(settings.get("cloud_auto_copy", "0")).strip() in {"1", "true", "True"}
+        )
+        ctk.CTkSwitch(
+            cloud_opts,
+            text="Copiar automáticamente los informes generados a la nube",
+            variable=self.cloud_auto_var,
+            font=ctk.CTkFont(size=12),
+        ).pack(side="left")
+
+        ctk.CTkButton(
+            cloud_opts,
+            text="Guardar nube",
+            width=120,
+            height=32,
+            corner_radius=8,
+            font=ctk.CTkFont(size=12, weight="bold"),
+            fg_color=COLORS["primary"],
+            hover_color=COLORS["primary_hover"],
+            command=self._save_cloud_settings,
+        ).pack(side="right")
+
+        ctk.CTkFrame(card, height=1, fg_color=COLORS["border"]).pack(fill="x", padx=16, pady=12)
+
+        # Sección Base de datos local
         ctk.CTkLabel(
             card,
-            text="Copia de seguridad y restauración manual",
+            text="Base de datos SQLite local y respaldos",
             font=ctk.CTkFont(size=13, weight="bold"),
             anchor="w",
-        ).pack(fill="x", padx=18, pady=(12, 4))
+        ).pack(fill="x", padx=16, pady=(4, 4))
 
-        ctk.CTkLabel(
-            card,
-            text=(
-                "Exporta una copia completa de tus carpetas, proyectos, categorías y actividades.\n"
-                "Al restaurar un respaldo, se guarda automáticamente una copia preventiva (.pre_restore.bak)."
-            ),
-            font=ctk.CTkFont(size=12),
-            text_color=COLORS["text_secondary"],
-            justify="left",
-            anchor="w",
-        ).pack(fill="x", padx=18, pady=(0, 16))
+        path_box = ctk.CTkEntry(card, height=34, corner_radius=8)
+        path_box.insert(0, str(self.db.db_path))
+        path_box.configure(state="readonly")
+        path_box.pack(fill="x", padx=16, pady=(0, 8))
 
         btn_row = ctk.CTkFrame(card, fg_color="transparent")
-        btn_row.pack(fill="x", padx=18, pady=4)
+        btn_row.pack(fill="x", padx=16, pady=(4, 14))
 
         ctk.CTkButton(
             btn_row,
             text="💾  Crear respaldo (.db)",
-            height=40,
+            height=38,
             corner_radius=8,
-            font=ctk.CTkFont(size=13, weight="bold"),
+            font=ctk.CTkFont(size=12, weight="bold"),
             fg_color=COLORS["navy"],
             hover_color=COLORS["navy_hover"],
             command=self._backup_db,
@@ -974,13 +1370,62 @@ class SettingsModal(ctk.CTkToplevel):
         ctk.CTkButton(
             btn_row,
             text="♻  Restaurar respaldo (.db)",
-            height=40,
+            height=38,
             corner_radius=8,
-            font=ctk.CTkFont(size=13, weight="bold"),
+            font=ctk.CTkFont(size=12, weight="bold"),
             fg_color=COLORS["primary"],
             hover_color=COLORS["primary_hover"],
             command=self._restore_db,
-        ).pack(side="left", padx=(12, 0))
+        ).pack(side="left", padx=(10, 0))
+
+        ctk.CTkButton(
+            btn_row,
+            text="📂  Abrir carpeta de datos",
+            height=38,
+            corner_radius=8,
+            fg_color=COLORS["bg_hover"],
+            hover_color=COLORS["bg_active"],
+            text_color=COLORS["text_primary"],
+            command=lambda: open_evidence(str(self.db.db_path.parent)),
+        ).pack(side="left", padx=(10, 0))
+
+    def _browse_cloud_dir(self) -> None:
+        folder = filedialog.askdirectory(parent=self, title="Seleccionar carpeta de Google Drive / OneDrive / Nube")
+        if folder:
+            self.cloud_dir_entry.delete(0, "end")
+            self.cloud_dir_entry.insert(0, folder)
+
+    def _auto_detect_cloud(self) -> None:
+        found = detect_cloud_folders()
+        if not found:
+            messagebox.showinfo(
+                "Nube no detectada",
+                "No se detectó automáticamente Google Drive ni OneDrive. Usa «Examinar» para elegir tu carpeta.",
+                parent=self,
+            )
+            return
+        label, path = found[0]
+        self.cloud_dir_entry.delete(0, "end")
+        self.cloud_dir_entry.insert(0, str(path))
+        self.cloud_auto_var.set(True)
+        messagebox.showinfo("Carpeta detectada", f"Se detectó {label}:\n{path}", parent=self)
+
+    def _save_cloud_settings(self) -> None:
+        cloud_dir = self.cloud_dir_entry.get().strip()
+        if self.cloud_auto_var.get() and (not cloud_dir or not Path(cloud_dir).exists()):
+            messagebox.showwarning(
+                "Carpeta inválida",
+                "Selecciona una carpeta de nube existente antes de activar la sincronización automática.",
+                parent=self,
+            )
+            return
+        self.db.update_settings(
+            {
+                "cloud_sync_dir": cloud_dir,
+                "cloud_auto_copy": "1" if self.cloud_auto_var.get() else "0",
+            }
+        )
+        messagebox.showinfo("Sincronización guardada", "Configuración de nube actualizada correctamente.", parent=self)
 
     def _backup_db(self) -> None:
         suggested = f"ReportFlow_backup_{datetime.now().strftime('%Y%m%d_%H%M')}.db"

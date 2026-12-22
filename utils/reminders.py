@@ -75,6 +75,7 @@ class ReminderTracker:
         self._last_date: str = datetime.now().strftime("%Y-%m-%d")
         self._fired_slots: set[str] = set()
         self._snooze_until: datetime | None = None
+        self._skipped_date: str | None = None
         # Al iniciar, marca como ya pasados los horarios anteriores a la hora actual
         # para no bombardear al usuario apenas abre el programa.
         self._mark_past_slots_initialized: bool = False
@@ -82,10 +83,16 @@ class ReminderTracker:
     def reset_for_new_config(self) -> None:
         self._fired_slots.clear()
         self._snooze_until = None
+        self._skipped_date = None
         self._mark_past_slots_initialized = False
 
     def snooze(self, minutes: int = 30) -> None:
         self._snooze_until = datetime.now() + timedelta(minutes=minutes)
+
+    def skip_today(self) -> None:
+        """Omite más recordatorios durante el resto del día actual."""
+        self._skipped_date = datetime.now().strftime("%Y-%m-%d")
+        self._snooze_until = None
 
     def check_due(self, settings: dict[str, str], now: datetime | None = None) -> str | None:
         """Devuelve la etiqueta del horario vencido (o 'pospuesto') si corresponde notificar."""
@@ -98,7 +105,11 @@ class ReminderTracker:
             self._last_date = today_str
             self._fired_slots.clear()
             self._snooze_until = None
+            self._skipped_date = None
             self._mark_past_slots_initialized = True
+
+        if self._skipped_date == today_str:
+            return None
 
         if self._snooze_until is not None and current >= self._snooze_until:
             self._snooze_until = None

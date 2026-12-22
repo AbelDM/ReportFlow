@@ -37,7 +37,7 @@ class Sidebar(ctk.CTkFrame):
     ) -> None:
         super().__init__(
             master,
-            width=285,
+            width=302,
             corner_radius=0,
             fg_color=COLORS["bg_sidebar"],
             border_width=1,
@@ -345,12 +345,12 @@ class Sidebar(ctk.CTkFrame):
                 ),
             ).pack(side="left", padx=(2, 0))
 
-            folder_label = f"📁 {truncate_text(folder['name'], 16)} ({folder['activity_count']})"
+            folder_label = f"📁 {truncate_text(folder['name'], 14)} ({folder['activity_count']})"
             ctk.CTkButton(
                 row,
                 text=folder_label,
                 anchor="w",
-                height=28,
+                height=30,
                 corner_radius=6,
                 font=ctk.CTkFont(size=12, weight="bold" if is_folder_active else "normal"),
                 fg_color="transparent",
@@ -362,42 +362,42 @@ class Sidebar(ctk.CTkFrame):
             # Botones rápidos de carpeta: + proyecto, editar, eliminar
             ctk.CTkButton(
                 row,
-                text="🗑",
-                width=22,
-                height=24,
-                corner_radius=5,
-                font=ctk.CTkFont(size=11),
+                text="✕",
+                width=26,
+                height=26,
+                corner_radius=6,
+                font=ctk.CTkFont(size=11, weight="bold"),
                 fg_color="transparent",
                 hover_color=COLORS["bg_hover"],
-                text_color=COLORS["text_muted"],
+                text_color=COLORS["danger"],
                 command=lambda _f=folder: self._on_delete_folder(_f),
-            ).pack(side="right", padx=(0, 2))
+            ).pack(side="right", padx=(1, 3))
 
             ctk.CTkButton(
                 row,
                 text="✎",
-                width=22,
-                height=24,
-                corner_radius=5,
-                font=ctk.CTkFont(size=11),
+                width=26,
+                height=26,
+                corner_radius=6,
+                font=ctk.CTkFont(size=12),
                 fg_color="transparent",
                 hover_color=COLORS["bg_hover"],
                 text_color=COLORS["text_secondary"],
                 command=lambda _f=folder: self._on_edit_folder(_f),
-            ).pack(side="right")
+            ).pack(side="right", padx=1)
 
             ctk.CTkButton(
                 row,
                 text="+",
-                width=22,
-                height=24,
-                corner_radius=5,
-                font=ctk.CTkFont(size=12, weight="bold"),
+                width=26,
+                height=26,
+                corner_radius=6,
+                font=ctk.CTkFont(size=13, weight="bold"),
                 fg_color="transparent",
                 hover_color=COLORS["bg_hover"],
                 text_color=COLORS["sky"],
                 command=lambda _fid=fid: self._on_new_project(_fid),
-            ).pack(side="right")
+            ).pack(side="right", padx=1)
 
             if is_expanded and folder_projects:
                 for proj in folder_projects:
@@ -409,13 +409,13 @@ class Sidebar(ctk.CTkFrame):
                         fg_color=COLORS["bg_active"] if is_proj_active else "transparent",
                         corner_radius=8,
                     )
-                    prow.pack(fill="x", padx=(20, 2), pady=1)
+                    prow.pack(fill="x", padx=(18, 2), pady=1)
 
                     ctk.CTkButton(
                         prow,
-                        text=f"↳ {truncate_text(proj['name'], 16)} ({proj['activity_count']})",
+                        text=f"↳ {truncate_text(proj['name'], 15)} ({proj['activity_count']})",
                         anchor="w",
-                        height=26,
+                        height=28,
                         corner_radius=6,
                         font=ctk.CTkFont(size=11, weight="bold" if is_proj_active else "normal"),
                         fg_color="transparent",
@@ -426,26 +426,26 @@ class Sidebar(ctk.CTkFrame):
 
                     ctk.CTkButton(
                         prow,
-                        text="🗑",
-                        width=22,
-                        height=22,
-                        corner_radius=5,
-                        font=ctk.CTkFont(size=10),
+                        text="✕",
+                        width=24,
+                        height=24,
+                        corner_radius=6,
+                        font=ctk.CTkFont(size=10, weight="bold"),
                         fg_color="transparent",
                         hover_color=COLORS["bg_hover"],
-                        text_color=COLORS["text_muted"],
+                        text_color=COLORS["danger"],
                         command=lambda _p=proj: self._on_delete_project(_p),
-                    ).pack(side="right", padx=(0, 2))
+                    ).pack(side="right", padx=(1, 3))
 
                     ctk.CTkButton(
                         prow,
                         text="✎",
-                        width=22,
-                        height=22,
-                        corner_radius=5,
-                        font=ctk.CTkFont(size=10),
+                        width=24,
+                        height=24,
+                        corner_radius=6,
+                        font=ctk.CTkFont(size=11),
                         fg_color="transparent",
                         hover_color=COLORS["bg_hover"],
                         text_color=COLORS["text_secondary"],
                         command=lambda _p=proj: self._on_edit_project(_p),
-                    ).pack(side="right")
+                    ).pack(side="right", padx=1)

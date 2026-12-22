@@ -6,8 +6,10 @@ from pathlib import Path
 from typing import Any
 
 from openpyxl import Workbook
+from openpyxl.drawing.image import Image as XLImage
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
+from PIL import Image as PILImage
 
 from utils.helpers import build_hyperlink_target, iso_to_display_date
 
@@ -49,12 +51,22 @@ def _auto_fit_columns(ws, min_width: int = 12, max_width: int = 48) -> None:
         ws.column_dimensions[col_letter].width = max(min_width, min(max_width, longest + 4))
 
 
+def _get_activity_evidences(act: dict[str, Any]) -> list[dict[str, str]]:
+    evs = act.get("evidences") or []
+    if evs:
+        return [e for e in evs if (e.get("url") or "").strip()]
+    raw = (act.get("evidence_link") or "").strip()
+    if raw:
+        return [{"platform": "Otro", "url": raw, "label": ""}]
+    return []
+
+
 def export_activities_to_xlsx(
     activities: list[dict[str, Any]],
     output_path: str | Path,
     metadata: dict[str, Any],
 ) -> Path:
-    """Exporta las actividades (Hoja 1: Datos + Detalle) y Resumen Ejecutivo (Hoja 2)."""
+    """Exporta actividades (Hoja 1: Datos + Detalle) y Resumen Ejecutivo (Hoja 2)."""
     dest = Path(output_path)
     dest.parent.mkdir(parents=True, exist_ok=True)
 
@@ -68,26 +80,51 @@ def export_activities_to_xlsx(
     report_date = metadata.get("report_date", metadata.get("generated_at", ""))
     report_year = metadata.get("report_year", "")
     org_name = (metadata.get("org_name") or "").strip()
+    org_logo_path = Path(metadata.get("org_logo_path", "")) if metadata.get("org_logo_path") else None
+    has_logo = bool(org_logo_path and org_logo_path.exists() and org_logo_path.is_file())
+
+    distinct_projects = {a.get("project_id") for a in activities if a.get("project_id") is not None}
+    show_project_cols = len(distinct_projects) > 1
 
     # ------------------------------------------------------------------
-    # Hoja 1: Detalle de Actividades (con ficha de 7 datos generales arriba)
+    # Hoja 1: Detalle de Actividades
     # ------------------------------------------------------------------
     ws = wb.active
     ws.title = "Actividades"
     ws.views.sheetView[0].showGridLines = True
 
+    if show_project_cols:
+        headers = ["Fecha", "Título de actividad", "Categoría", "Proyecto", "Indicador", "Evidencia", "Observaciones"]
+    else:
+        headers = ["Fecha", "Título de actividad", "Categoría", "Indicador", "Evidencia", "Observaciones"]
+
+    num_cols = len(headers)
+    last_col_letter = get_column_letter(num_cols)
+
     banner_text = f"{org_name} — {report_title}" if org_name else report_title
-    ws.merge_cells("A1:H1")
+    ws.merge_cells(f"A1:{last_col_letter}1")
     title_cell = ws["A1"]
     title_cell.value = banner_text
     title_cell.font = TITLE_FONT
     title_cell.fill = NAVY_FILL
     title_cell.alignment = Alignment(horizontal="left", vertical="center", indent=1)
-    ws.row_dimensions[1].height = 30
+    ws.row_dimensions[1].height = 46 if has_logo else 32
 
-    # Los 7 campos en el orden exacto solicitado
+    if has_logo and org_logo_path is not None:
+        try:
+            with PILImage.open(org_logo_path) as im:
+                w_px, h_px = im.size
+            max_h = 50
+            scale = max_h / max(1, h_px)
+            xl_img = XLImage(str(org_logo_path))
+            xl_img.height = int(h_px * scale)
+            xl_img.width = int(w_px * scale)
+            ws.add_image(xl_img, f"{last_col_letter}1")
+        except Exception:
+            pass
+
+    # Ficha de 6 metadatos (sin "Nombre de Informe", ya en el encabezado)
     meta_rows = [
-        ("Nombre de Informe", report_title),
         ("Nombre de proyecto", project_name),
         ("Responsable de informe", author_name),
         ("Cargo de responsable", author_role),
@@ -98,7 +135,7 @@ def export_activities_to_xlsx(
     for idx, (label, val) in enumerate(meta_rows, start=2):
         ws.row_dimensions[idx].height = 20
         ws.merge_cells(start_row=idx, start_column=1, end_row=idx, end_column=2)
-        ws.merge_cells(start_row=idx, start_column=3, end_row=idx, end_column=8)
+        ws.merge_cells(start_row=idx, start_column=3, end_row=idx, end_column=num_cols)
         c_lbl = ws.cell(row=idx, column=1, value=f"{label}:")
         c_lbl.font = META_LABEL_FONT
         c_lbl.fill = SUBHEADER_FILL
@@ -108,50 +145,65 @@ def export_activities_to_xlsx(
         c_val.font = META_VALUE_FONT
         c_val.alignment = Alignment(horizontal="left", vertical="center")
 
-        for col_i in range(1, 9):
+        for col_i in range(1, num_cols + 1):
             ws.cell(row=idx, column=col_i).border = THIN_BORDER
 
-    section_row = 10
+    section_row = 9
     ws.cell(row=section_row, column=1, value="1. Detalle de Actividades").font = SECTION_FONT
     ws.row_dimensions[section_row].height = 22
 
-    header_row_idx = 11
-    headers = [
-        "Fecha",
-        "Título de actividad",
-        "Categoría",
-        "Proyecto",
-        "Carpeta",
-        "Indicador",
-        "Evidencia",
-        "Observaciones",
-    ]
+    header_row_idx = 10
     ws.row_dimensions[header_row_idx].height = 24
     for col_idx, header in enumerate(headers, start=1):
         cell = ws.cell(row=header_row_idx, column=col_idx, value=header)
         cell.font = HEADER_FONT
         cell.fill = NAVY_FILL
         cell.border = THIN_BORDER
-        cell.alignment = Alignment(
-            horizontal="center" if col_idx == 1 else "left",
-            vertical="center",
-        )
+        cell.alignment = Alignment(horizontal="center" if col_idx == 1 else "left", vertical="center")
+
+    ev_col_idx = headers.index("Evidencia") + 1
+    extra_links_needed = False
 
     for offset, act in enumerate(activities, start=1):
         r_idx = header_row_idx + offset
         ws.row_dimensions[r_idx].height = 22
         is_alt = offset % 2 == 0
+        ev_list = _get_activity_evidences(act)
 
-        row_values = [
-            iso_to_display_date(act.get("activity_date", "")),
-            act.get("title", ""),
-            act.get("category_name", ""),
-            act.get("project_name", ""),
-            act.get("folder_name", ""),
-            act.get("indicator", "") or "",
-            act.get("evidence_link", "") or "",
-            act.get("notes", "") or "",
-        ]
+        if len(ev_list) == 0:
+            ev_display = "—"
+            ev_target = ""
+        elif len(ev_list) == 1:
+            plat = (ev_list[0].get("platform") or "").strip()
+            ev_display = f"{plat} (Abrir)" if plat and plat.lower() != "otro" else "Abrir"
+            ev_target = build_hyperlink_target(ev_list[0]["url"])
+        else:
+            extra_links_needed = True
+            plat = (ev_list[0].get("platform") or "").strip()
+            first_lbl = f"{plat} (Abrir)" if plat and plat.lower() != "otro" else "Abrir"
+            ev_display = f"{first_lbl} (+{len(ev_list) - 1} más)"
+            ev_target = build_hyperlink_target(ev_list[0]["url"])
+
+        if show_project_cols:
+            row_values = [
+                iso_to_display_date(act.get("activity_date", "")),
+                act.get("title", ""),
+                act.get("category_name", ""),
+                act.get("project_name", ""),
+                act.get("indicator", "") or "—",
+                ev_display,
+                act.get("notes", "") or "",
+            ]
+        else:
+            row_values = [
+                iso_to_display_date(act.get("activity_date", "")),
+                act.get("title", ""),
+                act.get("category_name", ""),
+                act.get("indicator", "") or "—",
+                ev_display,
+                act.get("notes", "") or "",
+            ]
+
         for col_idx, val in enumerate(row_values, start=1):
             cell = ws.cell(row=r_idx, column=col_idx, value=val)
             cell.font = BODY_FONT
@@ -161,16 +213,16 @@ def export_activities_to_xlsx(
             cell.alignment = Alignment(
                 horizontal="center" if col_idx == 1 else "left",
                 vertical="top",
-                wrap_text=col_idx in (2, 3, 6, 8),
+                wrap_text=col_idx != 1 and col_idx != ev_col_idx,
             )
-            if col_idx == 7 and val:
-                cell.hyperlink = build_hyperlink_target(val)
+            if col_idx == ev_col_idx and ev_target:
+                cell.hyperlink = ev_target
                 cell.font = LINK_FONT
 
     last_row_idx = header_row_idx + len(activities)
-    ws.auto_filter.ref = f"A{header_row_idx}:H{max(header_row_idx, last_row_idx)}"
+    ws.auto_filter.ref = f"A{header_row_idx}:{last_col_letter}{max(header_row_idx, last_row_idx)}"
     ws.freeze_panes = f"A{header_row_idx + 1}"
-    _auto_fit_columns(ws, min_width=13, max_width=46)
+    _auto_fit_columns(ws, min_width=14, max_width=46)
     ws.column_dimensions["A"].width = 14
 
     # ------------------------------------------------------------------
@@ -291,6 +343,30 @@ def export_activities_to_xlsx(
         cell.alignment = Alignment(horizontal="left" if c_i == 1 else "center")
 
     _auto_fit_columns(ws_sum, min_width=16, max_width=52)
+
+    # Hoja 3 opcional: Evidencias (cuando alguna actividad tiene múltiples enlaces, todos clicables)
+    if extra_links_needed:
+        ws_ev = wb.create_sheet(title="Evidencias")
+        ws_ev.views.sheetView[0].showGridLines = True
+        ev_headers = ["Fecha", "Actividad", "Plataforma", "Enlace"]
+        for c_i, text in enumerate(ev_headers, start=1):
+            cell = ws_ev.cell(row=1, column=c_i, value=text)
+            cell.font = HEADER_FONT
+            cell.fill = NAVY_FILL
+            cell.border = THIN_BORDER
+        row_n = 2
+        for act in activities:
+            for ev in _get_activity_evidences(act):
+                ws_ev.cell(row=row_n, column=1, value=iso_to_display_date(act.get("activity_date", ""))).font = BODY_FONT
+                ws_ev.cell(row=row_n, column=2, value=act.get("title", "")).font = BODY_FONT
+                ws_ev.cell(row=row_n, column=3, value=ev.get("platform", "Otro")).font = BODY_FONT
+                c_link = ws_ev.cell(row=row_n, column=4, value="Abrir")
+                c_link.hyperlink = build_hyperlink_target(ev["url"])
+                c_link.font = LINK_FONT
+                for c_i in range(1, 5):
+                    ws_ev.cell(row=row_n, column=c_i).border = THIN_BORDER
+                row_n += 1
+        _auto_fit_columns(ws_ev, min_width=14, max_width=52)
 
     wb.save(str(dest))
     return dest

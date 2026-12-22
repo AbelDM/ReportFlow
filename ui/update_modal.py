@@ -13,7 +13,7 @@ from typing import Callable
 import customtkinter as ctk
 
 from ui.theme import COLORS, center_window
-from utils.helpers import APP_NAME, apply_window_icon
+from utils.helpers import APP_NAME, apply_window_icon, play_notification_sound
 from utils.updater import ReleaseInfo, download_installer
 from utils.version import APP_VERSION
 
@@ -199,7 +199,7 @@ class UpdateAvailableModal(ctk.CTkToplevel):
 
 
 class ReminderPromptModal(ctk.CTkToplevel):
-    """Notificación diaria que pregunta al usuario si tiene actividades por reportar."""
+    """Notificación diaria con sonido que pregunta al usuario si tiene actividades por reportar."""
 
     def __init__(
         self,
@@ -207,12 +207,15 @@ class ReminderPromptModal(ctk.CTkToplevel):
         *,
         today_count: int,
         slot_label: str,
+        sound_enabled: bool = True,
         on_register_now: Callable[[], None],
         on_snooze: Callable[[int], None],
+        on_skip_today: Callable[[], None] | None = None,
     ) -> None:
         super().__init__(parent)
         self._on_register_now = on_register_now
         self._on_snooze = on_snooze
+        self._on_skip_today = on_skip_today
 
         self.title(f"Recordatorio diario — {APP_NAME}")
         self.resizable(False, False)
@@ -228,7 +231,9 @@ class ReminderPromptModal(ctk.CTkToplevel):
         header.pack_propagate(False)
 
         slot_text = (
-            "Recordatorio pospuesto" if slot_label == "pospuesto" else f"Recordatorio de las {slot_label}"
+            "Recordatorio pospuesto"
+            if slot_label == "pospuesto"
+            else ("Notificación de prueba" if slot_label == "prueba" else f"Recordatorio de las {slot_label}")
         )
         ctk.CTkLabel(
             header,
@@ -241,27 +246,33 @@ class ReminderPromptModal(ctk.CTkToplevel):
         card = ctk.CTkFrame(wrapper, fg_color=COLORS["bg_card"], corner_radius=12)
         card.pack(fill="both", expand=True, padx=16, pady=14)
 
+        if today_count == 0:
+            headline = "Aún no has registrado actividades hoy"
+            sub = (
+                "Recuerda registrar tus actividades del día para mantener tus informes al día.\n"
+                "Si no tienes actividades para hoy, puedes omitir los recordatorios por el resto del día."
+            )
+        elif today_count == 1:
+            headline = "¿Tienes otra actividad para reportar hoy?"
+            sub = "Llevas 1 actividad registrada hoy. ¿Deseas agregar otra ahora?"
+        else:
+            headline = "¿Tienes otra actividad para reportar hoy?"
+            sub = f"Llevas {today_count} actividades registradas hoy. ¿Deseas agregar alguna más?"
+
         ctk.CTkLabel(
             card,
-            text="¿Tienes alguna actividad para reportar hoy?",
+            text=headline,
             font=ctk.CTkFont(size=15, weight="bold"),
             text_color=COLORS["text_primary"],
             anchor="w",
         ).pack(fill="x", padx=16, pady=(16, 6))
-
-        if today_count == 0:
-            sub = "Aún no has registrado actividades el día de hoy. Registrarlas al momento mantiene tus informes al día."
-        elif today_count == 1:
-            sub = "Llevas 1 actividad registrada hoy. ¿Deseas agregar otra ahora?"
-        else:
-            sub = f"Llevas {today_count} actividades registradas hoy. ¿Deseas agregar alguna más?"
 
         ctk.CTkLabel(
             card,
             text=sub,
             font=ctk.CTkFont(size=12),
             text_color=COLORS["text_secondary"],
-            wraplength=420,
+            wraplength=460,
             justify="left",
             anchor="w",
         ).pack(fill="x", padx=16, pady=(0, 14))
@@ -272,6 +283,7 @@ class ReminderPromptModal(ctk.CTkToplevel):
         ctk.CTkButton(
             footer,
             text="+ Registrar ahora",
+            width=136,
             height=36,
             corner_radius=8,
             font=ctk.CTkFont(size=12, weight="bold"),
@@ -283,7 +295,7 @@ class ReminderPromptModal(ctk.CTkToplevel):
         ctk.CTkButton(
             footer,
             text="En 30 min",
-            width=96,
+            width=92,
             height=36,
             corner_radius=8,
             fg_color=COLORS["sky_soft"],
@@ -292,10 +304,23 @@ class ReminderPromptModal(ctk.CTkToplevel):
             command=self._snooze_30,
         ).pack(side="left", padx=(8, 0))
 
+        if on_skip_today is not None:
+            ctk.CTkButton(
+                footer,
+                text="Omitir hoy",
+                width=94,
+                height=36,
+                corner_radius=8,
+                fg_color=COLORS["amber_soft"],
+                hover_color=COLORS["bg_hover"],
+                text_color=COLORS["amber"],
+                command=self._skip_today,
+            ).pack(side="left", padx=(8, 0))
+
         ctk.CTkButton(
             footer,
-            text="Ahora no",
-            width=92,
+            text="Cerrar",
+            width=82,
             height=36,
             corner_radius=8,
             fg_color=COLORS["bg_hover"],
@@ -304,11 +329,13 @@ class ReminderPromptModal(ctk.CTkToplevel):
             command=self.destroy,
         ).pack(side="right")
 
-        center_window(self, 475, 245, parent)
-        try:
-            self.bell()
-        except Exception:
-            pass
+        center_window(self, 520, 265, parent)
+        if sound_enabled:
+            play_notification_sound()
+            try:
+                self.bell()
+            except Exception:
+                pass
         self.focus_force()
 
     def _register_now(self) -> None:
@@ -317,4 +344,9 @@ class ReminderPromptModal(ctk.CTkToplevel):
 
     def _snooze_30(self) -> None:
         self._on_snooze(30)
+        self.destroy()
+
+    def _skip_today(self) -> None:
+        if self._on_skip_today:
+            self._on_skip_today()
         self.destroy()

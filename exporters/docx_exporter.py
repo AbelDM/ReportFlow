@@ -13,14 +13,9 @@ from docx.opc.constants import RELATIONSHIP_TYPE
 from docx.oxml import OxmlElement, parse_xml
 from docx.oxml.ns import nsdecls, qn
 from docx.shared import Cm, Pt, RGBColor
+from PIL import Image as PILImage
 
-from utils.helpers import (
-    APP_NAME,
-    build_hyperlink_target,
-    classify_evidence,
-    iso_to_display_date,
-    truncate_text,
-)
+from utils.helpers import build_hyperlink_target, iso_to_display_date
 
 NAVY_HEX = "1E3A5F"
 SKY_HEX = "38BDF8"
@@ -70,6 +65,20 @@ def _set_table_borders(table, color_hex: str = BORDER_HEX, size: str = "4") -> N
         f'  <w:insideH w:val="single" w:sz="{size}" w:space="0" w:color="{color_hex}"/>'
         f'  <w:insideV w:val="single" w:sz="2" w:space="0" w:color="E2E8F0"/>'
         f"</w:tblBorders>"
+    )
+    tbl_pr.append(borders)
+
+
+def _set_no_borders(table) -> None:
+    tbl_pr = table._tbl.tblPr
+    for existing in tbl_pr.findall(qn("w:tblBorders")):
+        tbl_pr.remove(existing)
+    borders = parse_xml(
+        f'<w:tblBorders {nsdecls("w")}>'
+        '  <w:top w:val="none"/><w:bottom w:val="none"/>'
+        '  <w:left w:val="none"/><w:right w:val="none"/>'
+        '  <w:insideH w:val="none"/><w:insideV w:val="none"/>'
+        "</w:tblBorders>"
     )
     tbl_pr.append(borders)
 
@@ -151,13 +160,14 @@ def _add_page_number_field(paragraph, field_name: str) -> None:
     run._r.append(fld_end)
 
 
-def _configure_footer(section, author_name: str) -> None:
+def _configure_footer(section) -> None:
+    """Pie de página limpio: únicamente numeración de página."""
     footer = section.footer
     p = footer.paragraphs[0]
     p.alignment = WD_ALIGN_PARAGRAPH.RIGHT
     p.paragraph_format.space_before = Pt(4)
 
-    r1 = p.add_run(f"{APP_NAME}  |  Responsable: {author_name}  |  Página ")
+    r1 = p.add_run("Página ")
     r1.font.name = "Calibri"
     r1.font.size = Pt(8.5)
     r1.font.color.rgb = MUTED_RGB
@@ -191,12 +201,31 @@ def _add_section_heading(doc: Document, title: str) -> None:
     run.font.color.rgb = NAVY_RGB
 
 
+def _get_activity_evidences(act: dict[str, Any]) -> list[dict[str, str]]:
+    evs = act.get("evidences") or []
+    if evs:
+        return [e for e in evs if (e.get("url") or "").strip()]
+    raw = (act.get("evidence_link") or "").strip()
+    if raw:
+        return [{"platform": "Otro", "url": raw, "label": ""}]
+    return []
+
+
+def _evidence_link_text(ev: dict[str, str], total_count: int) -> str:
+    platform = (ev.get("platform") or "").strip()
+    if total_count == 1 and (not platform or platform.lower() == "otro"):
+        return "Abrir"
+    if platform and platform.lower() != "otro":
+        return f"{platform} (Abrir)"
+    return "Abrir"
+
+
 def export_activities_to_docx(
     activities: list[dict[str, Any]],
     output_path: str | Path,
     metadata: dict[str, Any],
 ) -> Path:
-    """Genera un informe Word (.docx) horizontal: Datos generales -> Detalle -> Resumen Ejecutivo."""
+    """Genera un informe Word (.docx) horizontal con logo, enlaces cortos y pie de página limpio."""
     dest = Path(output_path)
     dest.parent.mkdir(parents=True, exist_ok=True)
 
@@ -223,31 +252,60 @@ def export_activities_to_docx(
     reported_months = metadata.get("reported_months", "—")
     report_date = metadata.get("report_date", metadata.get("generated_at", ""))
     report_year = metadata.get("report_year", "")
+    org_logo_path = Path(metadata.get("org_logo_path", "")) if metadata.get("org_logo_path") else None
+    has_logo = bool(org_logo_path and org_logo_path.exists() and org_logo_path.is_file())
 
-    _configure_footer(section, author_name)
+    _configure_footer(section)
 
-    # 1. Encabezado institucional
-    banner = doc.add_table(rows=1, cols=1)
+    # 1. Encabezado institucional con logo opcional en la esquina derecha
+    banner = doc.add_table(rows=1, cols=2 if has_logo else 1)
     banner.alignment = WD_TABLE_ALIGNMENT.CENTER
     banner.autofit = False
-    banner.columns[0].width = Cm(26.7)
-    banner_cell = banner.cell(0, 0)
-    banner_cell.width = Cm(26.7)
-    _set_cell_shading(banner_cell, NAVY_HEX)
-    _set_cell_margins(banner_cell, top=160, bottom=160, left=220, right=220)
+    _set_no_borders(banner)
+
+    if has_logo:
+        banner.columns[0].width = Cm(21.7)
+        banner.columns[1].width = Cm(5.0)
+        title_cell = banner.cell(0, 0)
+        logo_cell = banner.cell(0, 1)
+        title_cell.width = Cm(21.7)
+        logo_cell.width = Cm(5.0)
+        _set_cell_shading(logo_cell, NAVY_HEX)
+        _set_cell_margins(logo_cell, top=110, bottom=110, left=100, right=160)
+        logo_cell.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
+        p_logo = logo_cell.paragraphs[0]
+        p_logo.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+        p_logo.paragraph_format.space_after = Pt(0)
+        try:
+            with PILImage.open(org_logo_path) as im:
+                w_px, h_px = im.size
+            max_w_cm, max_h_cm = 4.2, 1.8
+            ratio = w_px / max(1, h_px)
+            target_h = min(max_h_cm, max_w_cm / max(0.1, ratio))
+            p_logo.add_run().add_picture(str(org_logo_path), height=Cm(target_h))
+        except Exception:
+            pass
+    else:
+        banner.columns[0].width = Cm(26.7)
+        title_cell = banner.cell(0, 0)
+        title_cell.width = Cm(26.7)
+
+    title_cell.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
+    _set_cell_shading(title_cell, NAVY_HEX)
+    _set_cell_margins(title_cell, top=150, bottom=150, left=220, right=160)
 
     org_name = (metadata.get("org_name") or "").strip()
     if org_name:
-        p_org = banner_cell.paragraphs[0]
+        p_org = title_cell.paragraphs[0]
         p_org.paragraph_format.space_after = Pt(2)
         r_org = p_org.add_run(org_name.upper())
         r_org.font.name = "Calibri"
         r_org.font.size = Pt(9.5)
         r_org.font.bold = True
         r_org.font.color.rgb = SKY_LIGHT_RGB
-        p_title = banner_cell.add_paragraph()
+        p_title = title_cell.add_paragraph()
     else:
-        p_title = banner_cell.paragraphs[0]
+        p_title = title_cell.paragraphs[0]
 
     p_title.paragraph_format.space_after = Pt(0)
     r_title = p_title.add_run(report_title)
@@ -256,9 +314,8 @@ def export_activities_to_docx(
     r_title.font.bold = True
     r_title.font.color.rgb = WHITE_RGB
 
-    # Ficha de datos generales en el orden exacto solicitado
+    # Ficha de metadatos (sin "Nombre de Informe", ya presente en el encabezado)
     meta_rows = [
-        ("Nombre de Informe", report_title),
         ("Nombre de proyecto", project_name),
         ("Responsable de informe", author_name),
         ("Cargo de responsable", author_role),
@@ -297,13 +354,16 @@ def export_activities_to_docx(
         r_v = p_v.add_run(str(val))
         r_v.font.name = "Calibri"
         r_v.font.size = Pt(9.5)
-        r_v.font.bold = r_idx == 0
         r_v.font.color.rgb = TEXT_RGB
 
-    # 2. Detalle de Actividades (PRIMERO)
+    # Detectar si todas las actividades pertenecen a un solo proyecto
+    distinct_projects = {a.get("project_id") for a in activities if a.get("project_id") is not None}
+    show_project_per_row = len(distinct_projects) > 1
+
+    # 2. Detalle de Actividades
     _add_section_heading(doc, "1. Detalle de Actividades")
 
-    detail_widths = [Cm(2.5), Cm(8.9), Cm(5.0), Cm(4.6), Cm(5.7)]
+    detail_widths = [Cm(2.5), Cm(9.8), Cm(5.0), Cm(4.8), Cm(4.6)]
     detail_headers = ["Fecha", "Actividad", "Categoría", "Indicador", "Evidencia"]
 
     table = doc.add_table(rows=len(activities) + 1, cols=5)
@@ -347,31 +407,29 @@ def export_activities_to_docx(
         r_date.font.bold = True
         r_date.font.color.rgb = NAVY_RGB
 
-        # Col 1: Actividad
+        # Col 1: Actividad (omite proyecto/carpeta si el informe es de un solo proyecto)
         c_act = row.cells[1]
         c_act.width = detail_widths[1]
         c_act.vertical_alignment = WD_ALIGN_VERTICAL.TOP
         _set_cell_shading(c_act, fill)
         _set_cell_margins(c_act, top=80, bottom=80, left=100, right=100)
         p_act = c_act.paragraphs[0]
-        p_act.paragraph_format.space_after = Pt(2)
+        notes = (act.get("notes") or "").strip()
+        p_act.paragraph_format.space_after = Pt(2 if (show_project_per_row or notes) else 0)
         r_act = p_act.add_run(act.get("title", ""))
         r_act.font.size = Pt(9.2)
         r_act.font.bold = True
         r_act.font.color.rgb = TEXT_RGB
 
-        proj_name = act.get("project_name", "")
-        folder_name = act.get("folder_name", "")
-        if proj_name:
-            p_proj = c_act.add_paragraph()
-            p_proj.paragraph_format.space_after = Pt(1 if act.get("notes") else 0)
-            r_proj = p_proj.add_run(
-                f"Proyecto: {proj_name}" + (f" ({folder_name})" if folder_name else "")
-            )
-            r_proj.font.size = Pt(8.2)
-            r_proj.font.color.rgb = MUTED_RGB
+        if show_project_per_row:
+            proj_name = act.get("project_name", "")
+            if proj_name:
+                p_proj = c_act.add_paragraph()
+                p_proj.paragraph_format.space_after = Pt(1 if notes else 0)
+                r_proj = p_proj.add_run(f"Proyecto: {proj_name}")
+                r_proj.font.size = Pt(8.2)
+                r_proj.font.color.rgb = MUTED_RGB
 
-        notes = (act.get("notes") or "").strip()
         if notes:
             p_notes = c_act.add_paragraph()
             p_notes.paragraph_format.space_after = Pt(0)
@@ -404,30 +462,29 @@ def export_activities_to_docx(
         r_ind.font.size = Pt(9.0)
         r_ind.font.color.rgb = TEXT_RGB
 
-        # Col 4: Evidencia
+        # Col 4: Evidencia(s) con texto corto clicable
         c_ev = row.cells[4]
         c_ev.width = detail_widths[4]
         c_ev.vertical_alignment = WD_ALIGN_VERTICAL.TOP
         _set_cell_shading(c_ev, fill)
         _set_cell_margins(c_ev, top=80, bottom=80, left=100, right=100)
-        p_ev = c_ev.paragraphs[0]
-        p_ev.paragraph_format.space_after = Pt(0)
 
-        ev_raw = (act.get("evidence_link") or "").strip()
-        if ev_raw:
-            target = build_hyperlink_target(ev_raw)
-            ev_kind = classify_evidence(ev_raw)
-            if ev_kind == "url":
-                link_label = truncate_text(ev_raw, 42)
-            else:
-                link_label = truncate_text(Path(ev_raw).name or ev_raw, 42)
-            _add_hyperlink(p_ev, target, link_label, font_size_pt=8.8)
-        else:
+        ev_list = _get_activity_evidences(act)
+        if not ev_list:
+            p_ev = c_ev.paragraphs[0]
+            p_ev.paragraph_format.space_after = Pt(0)
             r_ev = p_ev.add_run("—")
             r_ev.font.size = Pt(9.0)
             r_ev.font.color.rgb = MUTED_RGB
+        else:
+            for e_idx, ev in enumerate(ev_list):
+                p_ev = c_ev.paragraphs[0] if e_idx == 0 else c_ev.add_paragraph()
+                p_ev.paragraph_format.space_after = Pt(2 if e_idx < len(ev_list) - 1 else 0)
+                target = build_hyperlink_target(ev["url"])
+                label = _evidence_link_text(ev, len(ev_list))
+                _add_hyperlink(p_ev, target, label, font_size_pt=8.8)
 
-    # 3. Resumen Ejecutivo (DESPUÉS DEL DETALLE)
+    # 3. Resumen Ejecutivo
     kpis = metadata.get("kpis") or {}
     total_count = int(kpis.get("total", len(activities)))
     project_count = int(kpis.get("project_count", 0))

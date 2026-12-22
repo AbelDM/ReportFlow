@@ -18,15 +18,126 @@ from ui.update_modal import ReminderPromptModal, UpdateAvailableModal
 from utils.helpers import (
     APP_NAME,
     apply_window_icon,
+    build_export_filename,
     infer_months_and_year,
     iso_to_display_date,
     open_evidence,
+    slugify_text,
+    sync_report_to_cloud,
     today_iso,
     truncate_text,
 )
 from utils.reminders import ReminderTracker
 from utils.updater import ReleaseInfo, check_for_updates_async
 from utils.version import APP_VERSION
+
+
+class EvidenceLinksModal(ctk.CTkToplevel):
+    """Muestra todas las evidencias de una actividad para abrirlas en 1 clic."""
+
+    def __init__(self, parent: ctk.CTk, title: str, evidences: list[dict[str, str]]) -> None:
+        super().__init__(parent)
+        self.title(f"Evidencias — {APP_NAME}")
+        self.resizable(False, False)
+        self.transient(parent)
+        apply_window_icon(self)
+
+        wrapper = ctk.CTkFrame(self, fg_color=COLORS["bg_app"], corner_radius=0)
+        wrapper.pack(fill="both", expand=True)
+
+        header = ctk.CTkFrame(wrapper, fg_color=COLORS["navy"], corner_radius=0, height=52)
+        header.pack(fill="x")
+        header.pack_propagate(False)
+        ctk.CTkLabel(
+            header,
+            text=f"🔗  Evidencias ({len(evidences)})",
+            font=ctk.CTkFont(size=14, weight="bold"),
+            text_color="#FFFFFF",
+            anchor="w",
+        ).pack(fill="x", padx=16, pady=12)
+
+        ctk.CTkLabel(
+            wrapper,
+            text=truncate_text(title, 66),
+            font=ctk.CTkFont(size=12, weight="bold"),
+            text_color=COLORS["text_primary"],
+            anchor="w",
+        ).pack(fill="x", padx=16, pady=(10, 6))
+
+        scroll = ctk.CTkScrollableFrame(wrapper, fg_color=COLORS["bg_card"], corner_radius=10, height=190)
+        scroll.pack(fill="both", expand=True, padx=16, pady=(0, 10))
+
+        for ev in evidences:
+            row = ctk.CTkFrame(scroll, fg_color=COLORS["bg_card_alt"], corner_radius=8)
+            row.pack(fill="x", padx=4, pady=3)
+
+            ctk.CTkLabel(
+                row,
+                text=ev.get("platform") or "Otro",
+                font=ctk.CTkFont(size=11, weight="bold"),
+                fg_color=COLORS["badge_bg"],
+                text_color=COLORS["badge_text"],
+                corner_radius=6,
+                padx=8,
+                pady=3,
+                width=96,
+            ).pack(side="left", padx=8, pady=6)
+
+            ctk.CTkLabel(
+                row,
+                text=truncate_text(ev.get("url", ""), 42),
+                font=ctk.CTkFont(size=11),
+                text_color=COLORS["text_secondary"],
+                anchor="w",
+            ).pack(side="left", fill="x", expand=True)
+
+            ctk.CTkButton(
+                row,
+                text="Abrir",
+                width=68,
+                height=28,
+                corner_radius=6,
+                font=ctk.CTkFont(size=11, weight="bold"),
+                fg_color=COLORS["primary"],
+                hover_color=COLORS["primary_hover"],
+                command=lambda _u=ev["url"]: self._open_one(_u),
+            ).pack(side="right", padx=8, pady=6)
+
+        footer = ctk.CTkFrame(wrapper, fg_color="transparent")
+        footer.pack(fill="x", padx=16, pady=(0, 12))
+
+        ctk.CTkButton(
+            footer,
+            text="Abrir todos",
+            width=110,
+            height=34,
+            corner_radius=8,
+            fg_color=COLORS["sky_soft"],
+            hover_color=COLORS["bg_active"],
+            text_color=COLORS["sky"],
+            command=lambda: [self._open_one(e["url"]) for e in evidences],
+        ).pack(side="left")
+
+        ctk.CTkButton(
+            footer,
+            text="Cerrar",
+            width=92,
+            height=34,
+            corner_radius=8,
+            fg_color=COLORS["bg_hover"],
+            hover_color=COLORS["bg_active"],
+            text_color=COLORS["text_primary"],
+            command=self.destroy,
+        ).pack(side="right")
+
+        center_window(self, 520, 340, parent)
+        self.grab_set()
+        self.focus_force()
+
+    def _open_one(self, url: str) -> None:
+        ok, msg = open_evidence(url)
+        if not ok:
+            messagebox.showwarning("Evidencia", msg, parent=self)
 
 
 class ExportReportDialog(ctk.CTkToplevel):
@@ -303,6 +414,7 @@ class ReportFlowApp(ctk.CTk):
         ctk.CTkButton(
             actions,
             text="+ Nueva Actividad",
+            width=152,
             height=40,
             corner_radius=10,
             font=ctk.CTkFont(size=13, weight="bold"),
@@ -322,8 +434,8 @@ class ReportFlowApp(ctk.CTk):
 
         ctk.CTkButton(
             export_group,
-            text="📄 Word",
-            width=84,
+            text="Word",
+            width=76,
             height=34,
             corner_radius=8,
             font=ctk.CTkFont(size=12, weight="bold"),
@@ -334,8 +446,8 @@ class ReportFlowApp(ctk.CTk):
 
         ctk.CTkButton(
             export_group,
-            text="📕 PDF",
-            width=78,
+            text="PDF",
+            width=68,
             height=34,
             corner_radius=8,
             font=ctk.CTkFont(size=12, weight="bold"),
@@ -346,8 +458,8 @@ class ReportFlowApp(ctk.CTk):
 
         ctk.CTkButton(
             export_group,
-            text="📊 Excel",
-            width=84,
+            text="Excel",
+            width=76,
             height=34,
             corner_radius=8,
             font=ctk.CTkFont(size=12, weight="bold"),
@@ -927,20 +1039,36 @@ class ReportFlowApp(ctk.CTk):
                 anchor="w",
             ).grid(row=0, column=4, sticky="ew", padx=6, pady=8)
 
-            # 5. Evidencia
-            ev_link = (act.get("evidence_link") or "").strip()
-            if ev_link:
+            # 5. Evidencia (una o múltiples)
+            ev_list = [e for e in (act.get("evidences") or []) if (e.get("url") or "").strip()]
+            if not ev_list and (act.get("evidence_link") or "").strip():
+                ev_list = [{"platform": "Otro", "url": act["evidence_link"]}]
+
+            if len(ev_list) == 1:
                 ctk.CTkButton(
                     row,
-                    text="🔗 Abrir",
-                    width=80,
+                    text="Abrir",
+                    width=74,
                     height=28,
                     corner_radius=7,
                     font=ctk.CTkFont(size=11, weight="bold"),
                     fg_color=COLORS["sky_soft"],
                     hover_color=COLORS["bg_active"],
                     text_color=COLORS["sky"],
-                    command=lambda _link=ev_link: self._open_evidence_link(_link),
+                    command=lambda _link=ev_list[0]["url"]: self._open_evidence_link(_link),
+                ).grid(row=0, column=5, sticky="w", padx=6, pady=8)
+            elif len(ev_list) > 1:
+                ctk.CTkButton(
+                    row,
+                    text=f"Abrir ({len(ev_list)})",
+                    width=84,
+                    height=28,
+                    corner_radius=7,
+                    font=ctk.CTkFont(size=11, weight="bold"),
+                    fg_color=COLORS["sky_soft"],
+                    hover_color=COLORS["bg_active"],
+                    text_color=COLORS["sky"],
+                    command=lambda _t=act["title"], _evs=ev_list: EvidenceLinksModal(self, _t, _evs),
                 ).grid(row=0, column=5, sticky="w", padx=6, pady=8)
             else:
                 ctk.CTkLabel(
@@ -951,14 +1079,14 @@ class ReportFlowApp(ctk.CTk):
                     anchor="w",
                 ).grid(row=0, column=5, sticky="ew", padx=12, pady=8)
 
-            # 6. Acciones compactas con íconos intuitivos
+            # 6. Acciones compactas y nítidas
             act_box = ctk.CTkFrame(row, fg_color="transparent")
             act_box.grid(row=0, column=6, sticky="e", padx=(4, 8), pady=6)
 
             ctk.CTkButton(
                 act_box,
                 text="✎",
-                width=32,
+                width=34,
                 height=28,
                 corner_radius=7,
                 font=ctk.CTkFont(size=13),
@@ -971,7 +1099,7 @@ class ReportFlowApp(ctk.CTk):
             ctk.CTkButton(
                 act_box,
                 text="⧉",
-                width=32,
+                width=34,
                 height=28,
                 corner_radius=7,
                 font=ctk.CTkFont(size=13),
@@ -983,11 +1111,11 @@ class ReportFlowApp(ctk.CTk):
 
             ctk.CTkButton(
                 act_box,
-                text="🗑",
+                text="✕",
                 width=32,
                 height=28,
                 corner_radius=7,
-                font=ctk.CTkFont(size=12),
+                font=ctk.CTkFont(size=12, weight="bold"),
                 fg_color="transparent",
                 hover_color=COLORS["bg_hover"],
                 text_color=COLORS["danger"],
@@ -1262,12 +1390,27 @@ class ReportFlowApp(ctk.CTk):
             "report_year": year_str,
         }
 
+    def _resolve_project_slug(self, fallback_name: str) -> str:
+        if self._selected_project_id is not None:
+            proj = next((p for p in self._projects if int(p["id"]) == self._selected_project_id), None)
+            if proj and (proj.get("slug") or "").strip():
+                return proj["slug"].strip()
+        distinct_slugs = {
+            (a.get("project_slug") or "").strip()
+            for a in self._filtered_activities
+            if (a.get("project_slug") or "").strip()
+        }
+        if len(distinct_slugs) == 1:
+            return next(iter(distinct_slugs))
+        return slugify_text(fallback_name)
+
     def _build_export_metadata(self, fields: dict[str, str]) -> dict[str, Any]:
         settings = self.db.get_all_settings()
         now = datetime.now()
         return {
             "report_title": fields.get("report_title", "Informe de Actividades"),
             "project_name": fields.get("project_name", "Todos los proyectos"),
+            "project_slug": self._resolve_project_slug(fields.get("project_name", "GENERAL")),
             "author_name": fields.get("author_name", "Abel Daza") or "Abel Daza",
             "author_role": fields.get("author_role", ""),
             "reported_months": fields.get("reported_months", ""),
@@ -1275,8 +1418,25 @@ class ReportFlowApp(ctk.CTk):
             "report_year": fields.get("report_year", now.strftime("%Y")),
             "generated_at": now.strftime("%d/%m/%Y %H:%M"),
             "org_name": settings.get("org_name", "").strip(),
+            "org_logo_path": settings.get("org_logo_path", "").strip(),
             "kpis": self.db.compute_kpis(self._filtered_activities),
         }
+
+    def _after_export_cloud_sync(self, saved_path, meta: dict[str, Any]) -> str:
+        settings = self.db.get_all_settings()
+        auto_copy = str(settings.get("cloud_auto_copy", "0")).strip() in {"1", "true", "True"}
+        cloud_dir = (settings.get("cloud_sync_dir") or "").strip()
+        if not auto_copy or not cloud_dir:
+            return ""
+        try:
+            cloud_copy = sync_report_to_cloud(
+                saved_path, cloud_dir, year_folder=meta.get("report_year", "")
+            )
+            if cloud_copy:
+                return f"\n\n☁ Copia sincronizada en la nube:\n{cloud_copy}"
+        except Exception:
+            pass
+        return ""
 
     def _ask_report_fields(self, format_label: str) -> dict[str, str] | None:
         dlg = ExportReportDialog(
@@ -1302,7 +1462,15 @@ class ReportFlowApp(ctk.CTk):
 
         from exporters.docx_exporter import export_activities_to_docx
 
-        suggested = f"Informe_ReportFlow_{datetime.now().strftime('%Y%m%d_%H%M')}.docx"
+        meta = self._build_export_metadata(fields)
+        suggested = build_export_filename(
+            report_title=meta["report_title"],
+            project_slug=meta["project_slug"],
+            responsible_name=meta["author_name"],
+            reported_months=meta["reported_months"],
+            report_year=meta["report_year"],
+            extension="docx",
+        )
         dest = filedialog.asksaveasfilename(
             parent=self,
             title="Guardar informe Word",
@@ -1314,16 +1482,15 @@ class ReportFlowApp(ctk.CTk):
             return
 
         try:
-            saved_path = export_activities_to_docx(
-                self._filtered_activities, dest, self._build_export_metadata(fields)
-            )
+            saved_path = export_activities_to_docx(self._filtered_activities, dest, meta)
         except Exception as exc:
             messagebox.showerror("Error al exportar Word", str(exc), parent=self)
             return
 
+        cloud_note = self._after_export_cloud_sync(saved_path, meta)
         if messagebox.askyesno(
             "Informe generado",
-            f"El informe Word se guardó correctamente en:\n{saved_path}\n\n"
+            f"El informe Word se guardó correctamente en:\n{saved_path}{cloud_note}\n\n"
             "¿Deseas abrir el archivo ahora?",
             parent=self,
         ):
@@ -1344,7 +1511,15 @@ class ReportFlowApp(ctk.CTk):
 
         from exporters.pdf_exporter import export_activities_to_pdf
 
-        suggested = f"Informe_ReportFlow_{datetime.now().strftime('%Y%m%d_%H%M')}.pdf"
+        meta = self._build_export_metadata(fields)
+        suggested = build_export_filename(
+            report_title=meta["report_title"],
+            project_slug=meta["project_slug"],
+            responsible_name=meta["author_name"],
+            reported_months=meta["reported_months"],
+            report_year=meta["report_year"],
+            extension="pdf",
+        )
         dest = filedialog.asksaveasfilename(
             parent=self,
             title="Guardar informe PDF",
@@ -1356,16 +1531,15 @@ class ReportFlowApp(ctk.CTk):
             return
 
         try:
-            saved_path = export_activities_to_pdf(
-                self._filtered_activities, dest, self._build_export_metadata(fields)
-            )
+            saved_path = export_activities_to_pdf(self._filtered_activities, dest, meta)
         except Exception as exc:
             messagebox.showerror("Error al exportar PDF", str(exc), parent=self)
             return
 
+        cloud_note = self._after_export_cloud_sync(saved_path, meta)
         if messagebox.askyesno(
             "PDF generado",
-            f"El informe PDF se guardó correctamente en:\n{saved_path}\n\n"
+            f"El informe PDF se guardó correctamente en:\n{saved_path}{cloud_note}\n\n"
             "¿Deseas abrir el archivo ahora?",
             parent=self,
         ):
@@ -1386,7 +1560,15 @@ class ReportFlowApp(ctk.CTk):
 
         from exporters.xlsx_exporter import export_activities_to_xlsx
 
-        suggested = f"Actividades_ReportFlow_{datetime.now().strftime('%Y%m%d_%H%M')}.xlsx"
+        meta = self._build_export_metadata(fields)
+        suggested = build_export_filename(
+            report_title=meta["report_title"],
+            project_slug=meta["project_slug"],
+            responsible_name=meta["author_name"],
+            reported_months=meta["reported_months"],
+            report_year=meta["report_year"],
+            extension="xlsx",
+        )
         dest = filedialog.asksaveasfilename(
             parent=self,
             title="Guardar informe Excel",
@@ -1398,16 +1580,15 @@ class ReportFlowApp(ctk.CTk):
             return
 
         try:
-            saved_path = export_activities_to_xlsx(
-                self._filtered_activities, dest, self._build_export_metadata(fields)
-            )
+            saved_path = export_activities_to_xlsx(self._filtered_activities, dest, meta)
         except Exception as exc:
             messagebox.showerror("Error al exportar Excel", str(exc), parent=self)
             return
 
+        cloud_note = self._after_export_cloud_sync(saved_path, meta)
         if messagebox.askyesno(
             "Excel generado",
-            f"El archivo Excel se guardó correctamente en:\n{saved_path}\n\n"
+            f"El archivo Excel se guardó correctamente en:\n{saved_path}{cloud_note}\n\n"
             "¿Deseas abrir el archivo ahora?",
             parent=self,
         ):
@@ -1486,10 +1667,13 @@ class ReportFlowApp(ctk.CTk):
 
         today = today_iso()
         today_activities = self.db.list_activities(date_from=today, date_to=today)
+        sound_enabled = str(self.db.get_setting("reminders_sound", "1")).strip() in {"1", "true", "True"}
         self._reminder_modal = ReminderPromptModal(
             self,
             today_count=len(today_activities),
             slot_label=slot_label,
+            sound_enabled=sound_enabled,
             on_register_now=self._open_new_activity,
             on_snooze=lambda mins: self._reminder_tracker.snooze(mins),
+            on_skip_today=self._reminder_tracker.skip_today,
         )

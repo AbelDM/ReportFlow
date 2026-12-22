@@ -5,7 +5,9 @@ from __future__ import annotations
 import ctypes
 import os
 import re
+import shutil
 import sys
+import unicodedata
 import webbrowser
 from datetime import date, datetime
 from pathlib import Path
@@ -17,6 +19,19 @@ APP_NAME = "ReportFlow"
 APP_AUTHOR = "Abel Daza"
 APP_AUTHOR_PHONE = "+51 994447715"
 APP_USER_MODEL_ID = "abeldaza.reportflow.1"
+
+EVIDENCE_PLATFORMS: tuple[str, ...] = (
+    "Facebook",
+    "Instagram",
+    "X (Twitter)",
+    "YouTube",
+    "LinkedIn",
+    "TikTok",
+    "Sitio web",
+    "Google Drive",
+    "Archivo local",
+    "Otro",
+)
 
 SPANISH_MONTHS: tuple[str, ...] = (
     "Enero",
@@ -312,3 +327,140 @@ def infer_months_and_year(activities: list[dict]) -> tuple[str, str]:
 
     year_str = str(years[0]) if len(years) == 1 else f"{years[0]} - {years[-1]}"
     return months_str, year_str
+
+
+def slugify_text(text: str, max_len: int = 24) -> str:
+    """Genera un slug/abreviatura limpia en mayúsculas a partir de un nombre."""
+    normalized = unicodedata.normalize("NFKD", (text or "").strip())
+    ascii_only = normalized.encode("ascii", "ignore").decode("ascii")
+    cleaned = re.sub(r"[^A-Za-z0-9]+", "-", ascii_only).strip("-").upper()
+    return (cleaned[:max_len].rstrip("-")) or "PROY"
+
+
+def sanitize_filename_part(text: str, max_len: int = 40) -> str:
+    """Limpia un fragmento de texto para usarlo de forma segura en nombres de archivo Windows."""
+    cleaned = re.sub(r'[\\/:*?"<>|]+', "", (text or "").strip())
+    cleaned = re.sub(r"\s+", "_", cleaned)
+    cleaned = re.sub(r"_+", "_", cleaned).strip("._")
+    return cleaned[:max_len].rstrip("._")
+
+
+def first_name_and_surname(full_name: str) -> str:
+    """Extrae el primer nombre y primer apellido del responsable."""
+    parts = [p for p in (full_name or "").strip().split() if p]
+    if not parts:
+        return "Responsable"
+    if len(parts) == 1:
+        return parts[0]
+    if len(parts) >= 3:
+        # Ej. "Abel Alejandro Daza M..." -> primer nombre + tercer token si es compuesto, o 2 primeros.
+        return f"{parts[0]}_{parts[1]}"
+    return f"{parts[0]}_{parts[1]}"
+
+
+def build_export_filename(
+    *,
+    report_title: str,
+    project_slug: str,
+    responsible_name: str,
+    reported_months: str,
+    report_year: str,
+    extension: str,
+    now: datetime | None = None,
+) -> str:
+    """Construye el nombre de archivo exportado con el formato oficial:
+    NombreInforme_SlugProyecto_NombreApellido_Mes_Año_FechaGen_HoraGen.ext
+    """
+    current = now or datetime.now()
+    parts = [
+        sanitize_filename_part(report_title or "Informe", 36),
+        sanitize_filename_part(project_slug or "GENERAL", 24),
+        sanitize_filename_part(first_name_and_surname(responsible_name), 28),
+        sanitize_filename_part(reported_months or SPANISH_MONTHS[current.month - 1], 24),
+        sanitize_filename_part(report_year or str(current.year), 12),
+        current.strftime("%d-%m-%Y"),
+        current.strftime("%H-%M"),
+    ]
+    base = "_".join(p for p in parts if p)
+    ext = extension.lstrip(".")
+    return f"{base}.{ext}"
+
+
+def detect_cloud_folders() -> list[tuple[str, Path]]:
+    """Detecta carpetas locales sincronizadas comunes de Google Drive, OneDrive o Dropbox."""
+    candidates: list[tuple[str, Path]] = []
+    home = Path.home()
+
+    possible = [
+        ("Google Drive (G:\\Mi unidad)", Path(r"G:\Mi unidad")),
+        ("Google Drive (G:\\My Drive)", Path(r"G:\My Drive")),
+        ("Google Drive (Usuario)", home / "Google Drive"),
+        ("OneDrive", Path(os.environ.get("OneDrive", "")) if os.environ.get("OneDrive") else home / "OneDrive"),
+        ("Dropbox", home / "Dropbox"),
+    ]
+    seen: set[str] = set()
+    for label, path in possible:
+        try:
+            if path and path.exists() and path.is_dir():
+                key = str(path.resolve()).lower()
+                if key not in seen:
+                    seen.add(key)
+                    candidates.append((label, path))
+        except Exception:
+            continue
+    return candidates
+
+
+def sync_report_to_cloud(
+    source_file: str | Path,
+    cloud_root: str | Path,
+    *,
+    year_folder: str = "",
+) -> Path | None:
+    """Copia un informe generado dentro de la carpeta sincronizada en la nube."""
+    root_str = str(cloud_root or "").strip()
+    if not root_str:
+        return None
+    root = Path(root_str)
+    if not root.exists():
+        return None
+
+    src = Path(source_file)
+    sub = root / "ReportFlow_Informes"
+    if year_folder:
+        sub = sub / sanitize_filename_part(year_folder, 16)
+    sub.mkdir(parents=True, exist_ok=True)
+    dest = sub / src.name
+    if src.resolve() != dest.resolve():
+        shutil.copy2(src, dest)
+    return dest
+
+
+def save_org_logo(source_image: str | Path) -> Path:
+    """Copia el logo de la empresa/organización dentro del directorio de datos persistente."""
+    src = Path(source_image)
+    if not src.exists() or not src.is_file():
+        raise FileNotFoundError("La imagen seleccionada no existe.")
+    dest = get_data_dir() / f"org_logo{src.suffix.lower() or '.png'}"
+    # Limpiar logos anteriores con otra extensión
+    for old in get_data_dir().glob("org_logo.*"):
+        if old != dest:
+            try:
+                old.unlink()
+            except Exception:
+                pass
+    shutil.copy2(src, dest)
+    return dest
+
+
+def play_notification_sound() -> None:
+    """Reproduce un sonido de notificación nativo en Windows."""
+    if sys.platform == "win32":
+        try:
+            import winsound
+
+            winsound.MessageBeep(winsound.MB_ICONASTERISK)
+            return
+        except Exception:
+            pass
+
