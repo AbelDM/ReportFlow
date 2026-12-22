@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.venv/
+venv/
+env/
+
+# PyInstaller & Inno Setup
+build/
+dist/
+installer_output/
+*.spec
+
+# Local databases & backups
+*.db
+*.db-journal
+*.bak
+
+# IDE / OS
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
