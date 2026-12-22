@@ -20,6 +20,13 @@ from utils.helpers import (
     slugify_text,
 )
 from utils.reminders import compute_daily_schedule
+from utils.vault_sync import (
+    VaultSecurityError,
+    export_db_to_vault,
+    get_vault_path,
+    import_vault_to_db,
+    sync_db_with_vault,
+)
 from utils.version import APP_VERSION, GITHUB_REPO
 
 
@@ -1340,6 +1347,81 @@ class SettingsModal(ctk.CTkToplevel):
 
         ctk.CTkFrame(card, height=1, fg_color=COLORS["border"]).pack(fill="x", padx=16, pady=12)
 
+        # Sección Bóveda Cifrada Desktop <-> Móvil (AES-256-GCM)
+        ctk.CTkLabel(
+            card,
+            text="🔐  Sincronización segura Desktop ↔ Móvil (Bóveda AES-256-GCM)",
+            font=ctk.CTkFont(size=13, weight="bold"),
+            anchor="w",
+        ).pack(fill="x", padx=16, pady=(4, 4))
+
+        ctk.CTkLabel(
+            card,
+            text=(
+                "Cifra tus carpetas, proyectos, indicadores y actividades con AES-256-GCM en "
+                "ReportFlow_Sync\\reportflow_sync.rfvault dentro de tu carpeta de nube. "
+                "Usa la misma contraseña/PIN en la app móvil (APK) para sincronizar sin riesgo de manipulación externa."
+            ),
+            font=ctk.CTkFont(size=11),
+            text_color=COLORS["text_secondary"],
+            wraplength=700,
+            justify="left",
+            anchor="w",
+        ).pack(fill="x", padx=16, pady=(0, 8))
+
+        vault_row = ctk.CTkFrame(card, fg_color="transparent")
+        vault_row.pack(fill="x", padx=16, pady=(0, 8))
+
+        self.vault_pass_entry = ctk.CTkEntry(
+            vault_row,
+            placeholder_text="Contraseña o PIN de bóveda (mín. 4 caracteres)",
+            show="•",
+            height=34,
+            corner_radius=8,
+        )
+        self.vault_pass_entry.pack(side="left", fill="x", expand=True)
+
+        ctk.CTkButton(
+            vault_row,
+            text="🔄  Sincronizar ahora",
+            width=152,
+            height=34,
+            corner_radius=8,
+            font=ctk.CTkFont(size=12, weight="bold"),
+            fg_color=COLORS["primary"],
+            hover_color=COLORS["primary_hover"],
+            command=self._sync_vault_now,
+        ).pack(side="left", padx=(8, 0))
+
+        vault_sub = ctk.CTkFrame(card, fg_color="transparent")
+        vault_sub.pack(fill="x", padx=16, pady=(0, 6))
+
+        ctk.CTkButton(
+            vault_sub,
+            text="↑ Solo exportar bóveda",
+            width=165,
+            height=30,
+            corner_radius=8,
+            fg_color=COLORS["bg_hover"],
+            hover_color=COLORS["bg_active"],
+            text_color=COLORS["text_primary"],
+            command=self._export_vault_only,
+        ).pack(side="left")
+
+        ctk.CTkButton(
+            vault_sub,
+            text="↓ Solo importar del móvil",
+            width=175,
+            height=30,
+            corner_radius=8,
+            fg_color=COLORS["bg_hover"],
+            hover_color=COLORS["bg_active"],
+            text_color=COLORS["text_primary"],
+            command=self._import_vault_only,
+        ).pack(side="left", padx=(8, 0))
+
+        ctk.CTkFrame(card, height=1, fg_color=COLORS["border"]).pack(fill="x", padx=16, pady=12)
+
         # Sección Base de datos local
         ctk.CTkLabel(
             card,
@@ -1426,6 +1508,93 @@ class SettingsModal(ctk.CTkToplevel):
             }
         )
         messagebox.showinfo("Sincronización guardada", "Configuración de nube actualizada correctamente.", parent=self)
+
+    def _get_vault_inputs(self) -> tuple[str, str] | None:
+        cloud_dir = self.cloud_dir_entry.get().strip()
+        if not cloud_dir or not Path(cloud_dir).exists():
+            messagebox.showwarning(
+                "Carpeta de nube requerida",
+                "Selecciona o detecta primero tu carpeta de Google Drive / OneDrive arriba.",
+                parent=self,
+            )
+            return None
+        password = self.vault_pass_entry.get()
+        if len(password) < 4:
+            messagebox.showwarning(
+                "Contraseña o PIN requerido",
+                "Ingresa una contraseña o PIN de al menos 4 caracteres para cifrar/descifrar la bóveda.",
+                parent=self,
+            )
+            self.vault_pass_entry.focus_set()
+            return None
+        self.db.set_setting("cloud_sync_dir", cloud_dir)
+        return cloud_dir, password
+
+    def _sync_vault_now(self) -> None:
+        inputs = self._get_vault_inputs()
+        if not inputs:
+            return
+        cloud_dir, password = inputs
+        try:
+            saved_path, stats = sync_db_with_vault(self.db, cloud_dir, password)
+            self._refresh_org_list()
+            self._refresh_categories_list()
+            self._notify_change()
+            messagebox.showinfo(
+                "Sincronización completada",
+                f"Bóveda cifrada AES-256 actualizada en:\n{saved_path}\n\n"
+                f"Importados desde el móvil:\n"
+                f"• Carpetas nuevas: {stats['folders_added']}\n"
+                f"• Proyectos nuevos: {stats['projects_added']}\n"
+                f"• Actividades nuevas: {stats['activities_added']}\n"
+                f"• Actividades actualizadas: {stats['activities_updated']}",
+                parent=self,
+            )
+        except VaultSecurityError as exc:
+            messagebox.showerror("Seguridad de bóveda", str(exc), parent=self)
+        except Exception as exc:
+            messagebox.showerror("Error de sincronización", str(exc), parent=self)
+
+    def _export_vault_only(self) -> None:
+        inputs = self._get_vault_inputs()
+        if not inputs:
+            return
+        cloud_dir, password = inputs
+        try:
+            saved_path = export_db_to_vault(self.db, cloud_dir, password)
+            messagebox.showinfo(
+                "Bóveda exportada",
+                f"Archivo cifrado AES-256 guardado en:\n{saved_path}",
+                parent=self,
+            )
+        except Exception as exc:
+            messagebox.showerror("Error al exportar", str(exc), parent=self)
+
+    def _import_vault_only(self) -> None:
+        inputs = self._get_vault_inputs()
+        if not inputs:
+            return
+        cloud_dir, password = inputs
+        try:
+            stats = import_vault_to_db(self.db, cloud_dir, password)
+            self._refresh_org_list()
+            self._refresh_categories_list()
+            self._notify_change()
+            messagebox.showinfo(
+                "Importación completada",
+                f"Datos fusionados desde {get_vault_path(cloud_dir)}:\n\n"
+                f"• Carpetas nuevas: {stats['folders_added']}\n"
+                f"• Proyectos nuevos: {stats['projects_added']}\n"
+                f"• Actividades nuevas: {stats['activities_added']}\n"
+                f"• Actividades actualizadas: {stats['activities_updated']}",
+                parent=self,
+            )
+        except FileNotFoundError as exc:
+            messagebox.showinfo("Sin bóveda", str(exc), parent=self)
+        except VaultSecurityError as exc:
+            messagebox.showerror("Seguridad de bóveda", str(exc), parent=self)
+        except Exception as exc:
+            messagebox.showerror("Error al importar", str(exc), parent=self)
 
     def _backup_db(self) -> None:
         suggested = f"ReportFlow_backup_{datetime.now().strftime('%Y%m%d_%H%M')}.db"
