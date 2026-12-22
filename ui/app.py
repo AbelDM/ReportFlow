@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from datetime import datetime
 from tkinter import filedialog, messagebox
 from typing import Any
@@ -10,11 +11,13 @@ import customtkinter as ctk
 
 from database.db_manager import DatabaseError, DatabaseManager
 from ui.activity_modal import ActivityModal
+from ui.cloud_account_modal import CloudAccountModal
 from ui.info_modals import AuthorModal, UserGuideModal
 from ui.settings_modal import QuickFolderDialog, QuickProjectDialog, SettingsModal
 from ui.sidebar import Sidebar
 from ui.theme import COLORS, DatePickerField, center_window
 from ui.update_modal import ReminderPromptModal, UpdateAvailableModal
+from utils.cloud_auth_sync import SupabaseCloudClient
 from utils.helpers import (
     APP_NAME,
     apply_window_icon,
@@ -308,12 +311,15 @@ class ReportFlowApp(ctk.CTk):
         self._reminder_tracker = ReminderTracker()
         self._reminder_modal: ReminderPromptModal | None = None
         self._update_modal: UpdateAvailableModal | None = None
+        self.cloud = SupabaseCloudClient()
 
         self._build_layout(saved_theme)
+        self.sidebar.set_cloud_status(self.cloud.user_email if self.cloud.is_authenticated else "")
         center_window(self, 1380, 835)
         self.refresh_all()
 
         self.after(1500, self._check_updates_silently)
+        self.after(2200, lambda: self._auto_sync_cloud_async(refresh_ui=True))
         self.after(30000, self._check_reminders_tick)
 
     # ------------------------------------------------------------------
@@ -340,6 +346,7 @@ class ReportFlowApp(ctk.CTk):
             on_open_settings=lambda: self._open_settings("General"),
             on_open_guide=self._open_guide,
             on_open_author=self._open_author,
+            on_open_cloud_account=self._open_cloud_account,
             on_toggle_theme=self._apply_theme,
             initial_theme=saved_theme,
         )
@@ -1305,6 +1312,36 @@ class ReportFlowApp(ctk.CTk):
     def _open_author(self) -> None:
         AuthorModal(self)
 
+    def _open_cloud_account(self) -> None:
+        CloudAccountModal(
+            self,
+            self.db,
+            self.cloud,
+            on_synced=self._on_cloud_account_updated,
+        )
+
+    def _on_cloud_account_updated(self) -> None:
+        self.sidebar.set_cloud_status(self.cloud.user_email if self.cloud.is_authenticated else "")
+        self.refresh_all()
+
+    def _auto_sync_cloud_async(self, *, refresh_ui: bool = False) -> None:
+        if not self.cloud.is_authenticated:
+            return
+
+        def _worker() -> None:
+            try:
+                stats = self.cloud.sync_database(self.db)
+                if refresh_ui and any(stats.values()):
+                    self.after(0, self.refresh_all)
+            except Exception:
+                pass
+
+        threading.Thread(target=_worker, name="ReportFlowCloudSync", daemon=True).start()
+
+    def _refresh_and_sync(self) -> None:
+        self.refresh_all()
+        self._auto_sync_cloud_async(refresh_ui=False)
+
     def _open_new_activity(self) -> None:
         if not self._projects:
             messagebox.showinfo(
@@ -1319,7 +1356,7 @@ class ReportFlowApp(ctk.CTk):
             mode="create",
             default_folder_id=self._selected_folder_id,
             default_project_id=self._selected_project_id,
-            on_saved=self.refresh_all,
+            on_saved=self._refresh_and_sync,
         )
 
     def _open_edit_activity(self, activity: dict[str, Any]) -> None:
@@ -1328,7 +1365,7 @@ class ReportFlowApp(ctk.CTk):
             self.db,
             mode="edit",
             activity=activity,
-            on_saved=self.refresh_all,
+            on_saved=self._refresh_and_sync,
         )
 
     def _open_duplicate_activity(self, activity: dict[str, Any]) -> None:
@@ -1337,7 +1374,7 @@ class ReportFlowApp(ctk.CTk):
             self.db,
             mode="duplicate",
             activity=activity,
-            on_saved=self.refresh_all,
+            on_saved=self._refresh_and_sync,
         )
 
     def _delete_activity(self, activity: dict[str, Any]) -> None:
@@ -1350,7 +1387,7 @@ class ReportFlowApp(ctk.CTk):
             return
         try:
             self.db.delete_activity(int(activity["id"]))
-            self.refresh_all()
+            self._refresh_and_sync()
         except DatabaseError as exc:
             messagebox.showerror("Error al eliminar", str(exc), parent=self)
 
@@ -1422,21 +1459,29 @@ class ReportFlowApp(ctk.CTk):
             "kpis": self.db.compute_kpis(self._filtered_activities),
         }
 
-    def _after_export_cloud_sync(self, saved_path, meta: dict[str, Any]) -> str:
+    def _after_export_cloud_sync(self, saved_path, meta: dict[str, Any], file_format: str = "pdf") -> str:
+        notes: list[str] = []
+        if self.cloud.is_authenticated:
+            try:
+                self.cloud.upload_generated_report(saved_path, meta, file_format)
+                notes.append("☁ Informe subido a tu cuenta (visible en ReportFlow Mobile).")
+            except Exception:
+                pass
+
         settings = self.db.get_all_settings()
         auto_copy = str(settings.get("cloud_auto_copy", "0")).strip() in {"1", "true", "True"}
         cloud_dir = (settings.get("cloud_sync_dir") or "").strip()
-        if not auto_copy or not cloud_dir:
-            return ""
-        try:
-            cloud_copy = sync_report_to_cloud(
-                saved_path, cloud_dir, year_folder=meta.get("report_year", "")
-            )
-            if cloud_copy:
-                return f"\n\n☁ Copia sincronizada en la nube:\n{cloud_copy}"
-        except Exception:
-            pass
-        return ""
+        if auto_copy and cloud_dir:
+            try:
+                cloud_copy = sync_report_to_cloud(
+                    saved_path, cloud_dir, year_folder=meta.get("report_year", "")
+                )
+                if cloud_copy:
+                    notes.append(f"📁 Copia guardada en carpeta nube:\n{cloud_copy}")
+            except Exception:
+                pass
+
+        return ("\n\n" + "\n".join(notes)) if notes else ""
 
     def _ask_report_fields(self, format_label: str) -> dict[str, str] | None:
         dlg = ExportReportDialog(
@@ -1487,7 +1532,7 @@ class ReportFlowApp(ctk.CTk):
             messagebox.showerror("Error al exportar Word", str(exc), parent=self)
             return
 
-        cloud_note = self._after_export_cloud_sync(saved_path, meta)
+        cloud_note = self._after_export_cloud_sync(saved_path, meta, "docx")
         if messagebox.askyesno(
             "Informe generado",
             f"El informe Word se guardó correctamente en:\n{saved_path}{cloud_note}\n\n"
@@ -1536,7 +1581,7 @@ class ReportFlowApp(ctk.CTk):
             messagebox.showerror("Error al exportar PDF", str(exc), parent=self)
             return
 
-        cloud_note = self._after_export_cloud_sync(saved_path, meta)
+        cloud_note = self._after_export_cloud_sync(saved_path, meta, "pdf")
         if messagebox.askyesno(
             "PDF generado",
             f"El informe PDF se guardó correctamente en:\n{saved_path}{cloud_note}\n\n"
@@ -1585,7 +1630,7 @@ class ReportFlowApp(ctk.CTk):
             messagebox.showerror("Error al exportar Excel", str(exc), parent=self)
             return
 
-        cloud_note = self._after_export_cloud_sync(saved_path, meta)
+        cloud_note = self._after_export_cloud_sync(saved_path, meta, "xlsx")
         if messagebox.askyesno(
             "Excel generado",
             f"El archivo Excel se guardó correctamente en:\n{saved_path}{cloud_note}\n\n"

@@ -1,23 +1,23 @@
 import 'package:flutter/material.dart';
+import 'package:open_filex/open_filex.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../models/reportflow_models.dart';
 import '../services/local_store.dart';
+import '../services/supabase_cloud_service.dart';
 import 'activity_form_screen.dart';
-import 'sync_screen.dart';
 
 class HomeScreen extends StatefulWidget {
-  final VaultSnapshot snapshot;
-  final String password;
+  final SupabaseCloudService cloud;
   final VoidCallback onToggleTheme;
-  final VoidCallback onLock;
+  final VoidCallback onSignedOut;
 
   const HomeScreen({
     super.key,
-    required this.snapshot,
-    required this.password,
+    required this.cloud,
     required this.onToggleTheme,
-    required this.onLock,
+    required this.onSignedOut,
   });
 
   @override
@@ -27,12 +27,64 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   final _store = LocalVaultStore();
   final _searchCtrl = TextEditingController();
+  VaultSnapshot _snapshot = VaultSnapshot();
+  List<CloudReportItem> _reports = [];
+
+  int _tabIndex = 0; // 0 = Actividades, 1 = Informes en la nube
+  bool _syncing = false;
   String? _filterFolder;
   String? _filterProject;
 
-  List<ActivityItem> get _filtered {
+  String get _localKey => 'rf_${widget.cloud.userId}';
+
+  @override
+  void initState() {
+    super.initState();
+    _bootstrap();
+  }
+
+  Future<void> _bootstrap() async {
+    try {
+      _snapshot = await _store.loadLocal(_localKey);
+      if (mounted) setState(() {});
+    } catch (_) {}
+    await _syncAll(silent: true);
+  }
+
+  Future<void> _syncAll({bool silent = false}) async {
+    if (_syncing) return;
+    setState(() => _syncing = true);
+    try {
+      await widget.cloud.syncSnapshot(_snapshot);
+      await _store.saveLocal(_snapshot, _localKey);
+      final reps = await widget.cloud.listReports();
+      if (!mounted) return;
+      setState(() => _reports = reps);
+      if (!silent) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Sincronizado con tu cuenta de ReportFlow.')),
+        );
+      }
+    } catch (e) {
+      if (!silent && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Sin conexión o error de sync: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _syncing = false);
+    }
+  }
+
+  Future<void> _saveAndSync() async {
+    await _store.saveLocal(_snapshot, _localKey);
+    if (mounted) setState(() {});
+    _syncAll(silent: true);
+  }
+
+  List<ActivityItem> get _filteredActivities {
     final q = _searchCtrl.text.trim().toLowerCase();
-    return widget.snapshot.activities.where((a) {
+    return _snapshot.activities.where((a) {
       if (_filterFolder != null && a.folderName != _filterFolder) return false;
       if (_filterProject != null && a.projectName != _filterProject) return false;
       if (q.isNotEmpty) {
@@ -41,11 +93,6 @@ class _HomeScreenState extends State<HomeScreen> {
       }
       return true;
     }).toList();
-  }
-
-  Future<void> _persist() async {
-    await _store.saveLocal(widget.snapshot, widget.password);
-    if (mounted) setState(() {});
   }
 
   Future<void> _createFolder() async {
@@ -62,18 +109,18 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
     );
     if (name == null || name.isEmpty) return;
-    if (!widget.snapshot.folders.any((f) => f.name.toLowerCase() == name.toLowerCase())) {
-      widget.snapshot.folders.add(FolderItem(name: name));
-      await _persist();
+    if (!_snapshot.folders.any((f) => f.name.toLowerCase() == name.toLowerCase())) {
+      _snapshot.folders.add(FolderItem(name: name));
+      await _saveAndSync();
     }
   }
 
   Future<void> _createProject() async {
-    if (widget.snapshot.folders.isEmpty) {
+    if (_snapshot.folders.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Crea una carpeta primero.')));
       return;
     }
-    String selectedFolder = _filterFolder ?? widget.snapshot.folders.first.name;
+    String selectedFolder = _filterFolder ?? _snapshot.folders.first.name;
     final nameCtrl = TextEditingController();
     final slugCtrl = TextEditingController();
     final ok = await showDialog<bool>(
@@ -86,7 +133,7 @@ class _HomeScreenState extends State<HomeScreen> {
             children: [
               DropdownButtonFormField<String>(
                 value: selectedFolder,
-                items: widget.snapshot.folders
+                items: _snapshot.folders
                     .map((f) => DropdownMenuItem(value: f.name, child: Text(f.name)))
                     .toList(),
                 onChanged: (v) => setD(() => selectedFolder = v ?? selectedFolder),
@@ -106,17 +153,17 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
     );
     if (ok == true && nameCtrl.text.trim().isNotEmpty) {
-      widget.snapshot.projects.add(ProjectItem(
+      _snapshot.projects.add(ProjectItem(
         folderName: selectedFolder,
         name: nameCtrl.text.trim(),
         slug: slugCtrl.text.trim().toUpperCase(),
       ));
-      await _persist();
+      await _saveAndSync();
     }
   }
 
   Future<void> _openForm({ActivityItem? existing, int? index, bool isDuplicate = false}) async {
-    if (widget.snapshot.projects.isEmpty) {
+    if (_snapshot.projects.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Crea primero una carpeta y un proyecto desde el menú lateral.')),
       );
@@ -125,7 +172,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final result = await Navigator.of(context).push<ActivityItem>(
       MaterialPageRoute(
         builder: (_) => ActivityFormScreen(
-          snapshot: widget.snapshot,
+          snapshot: _snapshot,
           existing: existing,
           isDuplicate: isDuplicate,
         ),
@@ -133,12 +180,30 @@ class _HomeScreenState extends State<HomeScreen> {
     );
     if (result == null) return;
     if (index != null && !isDuplicate) {
-      widget.snapshot.activities[index] = result;
+      _snapshot.activities[index] = result;
     } else {
-      widget.snapshot.activities.insert(0, result);
+      _snapshot.activities.insert(0, result);
     }
-    widget.snapshot.activities.sort((a, b) => b.activityDate.compareTo(a.activityDate));
-    await _persist();
+    _snapshot.activities.sort((a, b) => b.activityDate.compareTo(a.activityDate));
+    await _saveAndSync();
+  }
+
+  Future<void> _openReport(CloudReportItem report, {bool share = false}) async {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Descargando ${report.fileName}...')),
+    );
+    try {
+      final file = await widget.cloud.downloadReport(report);
+      if (share) {
+        await Share.shareXFiles([XFile(file.path)], text: report.reportTitle);
+      } else {
+        await OpenFilex.open(file.path);
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error: $e')));
+      }
+    }
   }
 
   Future<void> _openLink(String url) async {
@@ -161,140 +226,24 @@ class _HomeScreenState extends State<HomeScreen> {
             SizedBox(height: 6),
             Text('Teléfono / WhatsApp: +51 994447715'),
             SizedBox(height: 6),
-            Text('Versión móvil: v1.3.0 (AES-256 Sync)'),
+            Text('ReportFlow Mobile v1.4.0'),
           ],
         ),
         actions: [
-          TextButton(
-            onPressed: () => _openLink('https://wa.me/51994447715'),
-            child: const Text('WhatsApp'),
-          ),
+          TextButton(onPressed: () => _openLink('https://wa.me/51994447715'), child: const Text('WhatsApp')),
           FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cerrar')),
         ],
       ),
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final list = _filtered;
+  Widget _buildActivitiesTab() {
+    final list = _filteredActivities;
     final projCount = list.map((a) => a.projectName).toSet().length;
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(_filterProject ?? _filterFolder ?? 'ReportFlow'),
-        actions: [
-          IconButton(
-            tooltip: 'Sincronizar bóveda',
-            icon: const Icon(Icons.sync),
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (_) => SyncScreen(
-                  snapshot: widget.snapshot,
-                  password: widget.password,
-                  onMerged: () => setState(() {}),
-                ),
-              ),
-            ),
-          ),
-          IconButton(tooltip: 'Tema Claro/Oscuro', icon: const Icon(Icons.brightness_6), onPressed: widget.onToggleTheme),
-          IconButton(tooltip: 'Bloquear bóveda', icon: const Icon(Icons.lock_outline), onPressed: widget.onLock),
-        ],
-      ),
-      drawer: Drawer(
-        child: ListView(
-          padding: EdgeInsets.zero,
-          children: [
-            const DrawerHeader(
-              decoration: BoxDecoration(color: Color(0xFF1E3A5F)),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  Text('ReportFlow Mobile', style: TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.bold)),
-                  SizedBox(height: 4),
-                  Text('v1.3.0 · Bóveda cifrada AES-256', style: TextStyle(color: Color(0xFFBAE6FD), fontSize: 12)),
-                ],
-              ),
-            ),
-            ListTile(
-              leading: const Icon(Icons.list_alt),
-              title: Text('Todas las actividades (${widget.snapshot.activities.length})'),
-              selected: _filterFolder == null && _filterProject == null,
-              onTap: () {
-                setState(() {
-                  _filterFolder = null;
-                  _filterProject = null;
-                });
-                Navigator.pop(context);
-              },
-            ),
-            const Divider(),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-              child: Row(
-                children: [
-                  Expanded(child: OutlinedButton(onPressed: _createFolder, child: const Text('+ Carpeta'))),
-                  const SizedBox(width: 8),
-                  Expanded(child: OutlinedButton(onPressed: _createProject, child: const Text('+ Proyecto'))),
-                ],
-              ),
-            ),
-            ...widget.snapshot.folders.map((f) {
-              final projs = widget.snapshot.projects.where((p) => p.folderName == f.name).toList();
-              return ExpansionTile(
-                leading: const Icon(Icons.folder_outlined),
-                title: Text(f.name),
-                children: projs
-                    .map((p) => ListTile(
-                          contentPadding: const EdgeInsets.only(left: 44, right: 16),
-                          title: Text(p.name),
-                          selected: _filterProject == p.name,
-                          onTap: () {
-                            setState(() {
-                              _filterFolder = f.name;
-                              _filterProject = p.name;
-                            });
-                            Navigator.pop(context);
-                          },
-                        ))
-                    .toList(),
-              );
-            }),
-            const Divider(),
-            ListTile(
-              leading: const Icon(Icons.sync_lock),
-              title: const Text('Sincronizar con Desktop'),
-              onTap: () {
-                Navigator.pop(context);
-                Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) => SyncScreen(
-                      snapshot: widget.snapshot,
-                      password: widget.password,
-                      onMerged: () => setState(() {}),
-                    ),
-                  ),
-                );
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.person_outline),
-              title: const Text('Autor del programa'),
-              onTap: () {
-                Navigator.pop(context);
-                _showAuthorDialog();
-              },
-            ),
-          ],
-        ),
-      ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _openForm(),
-        icon: const Icon(Icons.add),
-        label: const Text('Actividad'),
-      ),
-      body: Column(
+    return RefreshIndicator(
+      onRefresh: () => _syncAll(silent: false),
+      child: Column(
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
@@ -355,21 +304,24 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           Expanded(
             child: list.isEmpty
-                ? const Center(
-                    child: Padding(
-                      padding: EdgeInsets.all(24),
-                      child: Text(
-                        'No hay actividades en esta vista.\nPulsa «+ Actividad» o sincroniza tu bóveda desde ReportFlow Desktop.',
-                        textAlign: TextAlign.center,
+                ? ListView(
+                    children: const [
+                      SizedBox(height: 80),
+                      Padding(
+                        padding: EdgeInsets.all(24),
+                        child: Text(
+                          'No hay actividades aún.\nDesliza hacia abajo para sincronizar con tu PC o pulsa «+ Actividad».',
+                          textAlign: TextAlign.center,
+                        ),
                       ),
-                    ),
+                    ],
                   )
                 : ListView.builder(
                     padding: const EdgeInsets.fromLTRB(16, 4, 16, 84),
                     itemCount: list.length,
                     itemBuilder: (ctx, idx) {
                       final act = list[idx];
-                      final realIndex = widget.snapshot.activities.indexOf(act);
+                      final realIndex = _snapshot.activities.indexOf(act);
                       return Card(
                         margin: const EdgeInsets.only(bottom: 8),
                         child: Padding(
@@ -398,8 +350,8 @@ class _HomeScreenState extends State<HomeScreen> {
                                       } else if (v == 'dup') {
                                         await _openForm(existing: act, isDuplicate: true);
                                       } else if (v == 'del') {
-                                        widget.snapshot.activities.removeAt(realIndex);
-                                        await _persist();
+                                        _snapshot.activities.removeAt(realIndex);
+                                        await _saveAndSync();
                                       }
                                     },
                                     itemBuilder: (_) => const [
@@ -425,7 +377,10 @@ class _HomeScreenState extends State<HomeScreen> {
                                   children: act.evidences
                                       .map((ev) => ActionChip(
                                             avatar: const Icon(Icons.open_in_new, size: 14),
-                                            label: Text(ev.platform == 'Otro' ? 'Abrir' : '${ev.platform} (Abrir)', style: const TextStyle(fontSize: 11)),
+                                            label: Text(
+                                              ev.platform == 'Otro' ? 'Abrir' : '${ev.platform} (Abrir)',
+                                              style: const TextStyle(fontSize: 11),
+                                            ),
                                             onPressed: () => _openLink(ev.url),
                                           ))
                                       .toList(),
@@ -440,6 +395,204 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildReportsTab() {
+    return RefreshIndicator(
+      onRefresh: () => _syncAll(silent: false),
+      child: _reports.isEmpty
+          ? ListView(
+              children: const [
+                SizedBox(height: 90),
+                Icon(Icons.description_outlined, size: 54, color: Colors.grey),
+                SizedBox(height: 12),
+                Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 28),
+                  child: Text(
+                    'Aún no hay informes en tu cuenta.\nCada informe Word, PDF o Excel que generes en ReportFlow Desktop aparecerá aquí automáticamente.',
+                    textAlign: TextAlign.center,
+                  ),
+                ),
+              ],
+            )
+          : ListView.builder(
+              padding: const EdgeInsets.all(14),
+              itemCount: _reports.length,
+              itemBuilder: (ctx, idx) {
+                final rep = _reports[idx];
+                final fmt = rep.fileFormat.toUpperCase();
+                final color = fmt == 'PDF'
+                    ? Colors.red.shade700
+                    : (fmt == 'XLSX' ? Colors.green.shade700 : const Color(0xFF1E3A5F));
+                return Card(
+                  margin: const EdgeInsets.only(bottom: 10),
+                  child: ListTile(
+                    leading: Container(
+                      width: 46,
+                      height: 46,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(10)),
+                      child: Text(fmt, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 11)),
+                    ),
+                    title: Text(rep.reportTitle, style: const TextStyle(fontWeight: FontWeight.bold)),
+                    subtitle: Text(
+                      [
+                        if (rep.projectName.isNotEmpty) rep.projectName,
+                        if (rep.reportedMonths.isNotEmpty || rep.reportYear.isNotEmpty)
+                          '${rep.reportedMonths} ${rep.reportYear}'.trim(),
+                        if (rep.createdAt.length >= 10) rep.createdAt.substring(0, 10),
+                      ].join(' · '),
+                    ),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          tooltip: 'Abrir',
+                          icon: const Icon(Icons.download_rounded),
+                          onPressed: () => _openReport(rep, share: false),
+                        ),
+                        IconButton(
+                          tooltip: 'Compartir',
+                          icon: const Icon(Icons.share_outlined),
+                          onPressed: () => _openReport(rep, share: true),
+                        ),
+                      ],
+                    ),
+                    onTap: () => _openReport(rep, share: false),
+                  ),
+                );
+              },
+            ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(_tabIndex == 1 ? 'Mis Informes' : (_filterProject ?? _filterFolder ?? 'ReportFlow')),
+        actions: [
+          IconButton(
+            tooltip: 'Sincronizar ahora',
+            icon: _syncing
+                ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                : const Icon(Icons.sync),
+            onPressed: _syncing ? null : () => _syncAll(silent: false),
+          ),
+          IconButton(tooltip: 'Tema Claro/Oscuro', icon: const Icon(Icons.brightness_6), onPressed: widget.onToggleTheme),
+        ],
+      ),
+      drawer: Drawer(
+        child: ListView(
+          padding: EdgeInsets.zero,
+          children: [
+            DrawerHeader(
+              decoration: const BoxDecoration(color: Color(0xFF1E3A5F)),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  const Text('ReportFlow Mobile', style: TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 4),
+                  Text(widget.cloud.email, style: const TextStyle(color: Color(0xFFBAE6FD), fontSize: 12)),
+                  const Text('v1.4.0 · Sincronización en la nube', style: TextStyle(color: Color(0xFF94A3B8), fontSize: 11)),
+                ],
+              ),
+            ),
+            ListTile(
+              leading: const Icon(Icons.list_alt),
+              title: Text('Todas las actividades (${_snapshot.activities.length})'),
+              selected: _filterFolder == null && _filterProject == null,
+              onTap: () {
+                setState(() {
+                  _filterFolder = null;
+                  _filterProject = null;
+                  _tabIndex = 0;
+                });
+                Navigator.pop(context);
+              },
+            ),
+            const Divider(),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+              child: Row(
+                children: [
+                  Expanded(child: OutlinedButton(onPressed: _createFolder, child: const Text('+ Carpeta'))),
+                  const SizedBox(width: 8),
+                  Expanded(child: OutlinedButton(onPressed: _createProject, child: const Text('+ Proyecto'))),
+                ],
+              ),
+            ),
+            ..._snapshot.folders.map((f) {
+              final projs = _snapshot.projects.where((p) => p.folderName == f.name).toList();
+              return ExpansionTile(
+                leading: const Icon(Icons.folder_outlined),
+                title: Text(f.name),
+                children: projs
+                    .map((p) => ListTile(
+                          contentPadding: const EdgeInsets.only(left: 44, right: 16),
+                          title: Text(p.name),
+                          selected: _filterProject == p.name,
+                          onTap: () {
+                            setState(() {
+                              _filterFolder = f.name;
+                              _filterProject = p.name;
+                              _tabIndex = 0;
+                            });
+                            Navigator.pop(context);
+                          },
+                        ))
+                    .toList(),
+              );
+            }),
+            const Divider(),
+            ListTile(
+              leading: const Icon(Icons.person_outline),
+              title: const Text('Autor del programa'),
+              onTap: () {
+                Navigator.pop(context);
+                _showAuthorDialog();
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.logout, color: Colors.red),
+              title: const Text('Cerrar sesión', style: TextStyle(color: Colors.red)),
+              onTap: () async {
+                Navigator.pop(context);
+                await widget.cloud.signOut();
+                widget.onSignedOut();
+              },
+            ),
+          ],
+        ),
+      ),
+      floatingActionButton: _tabIndex == 0
+          ? FloatingActionButton.extended(
+              onPressed: () => _openForm(),
+              icon: const Icon(Icons.add),
+              label: const Text('Actividad'),
+            )
+          : null,
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: _tabIndex,
+        onDestinationSelected: (i) {
+          setState(() => _tabIndex = i);
+          if (i == 1) _syncAll(silent: true);
+        },
+        destinations: [
+          const NavigationDestination(icon: Icon(Icons.checklist_rounded), label: 'Actividades'),
+          NavigationDestination(
+            icon: Badge(
+              isLabelVisible: _reports.isNotEmpty,
+              label: Text('${_reports.length}'),
+              child: const Icon(Icons.description_outlined),
+            ),
+            label: 'Informes',
+          ),
+        ],
+      ),
+      body: _tabIndex == 0 ? _buildActivitiesTab() : _buildReportsTab(),
     );
   }
 }

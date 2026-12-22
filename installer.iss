@@ -4,7 +4,7 @@
 ;       sin tocar la base de datos del usuario almacenada en %APPDATA%\ReportFlow\.
 
 #define MyAppName "ReportFlow"
-#define MyAppVersion "1.3.0"
+#define MyAppVersion "1.4.0"
 #define MyAppPublisher "Abel Daza"
 #define MyAppExeName "ReportFlow.exe"
 

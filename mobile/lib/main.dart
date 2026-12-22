@@ -1,10 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'models/reportflow_models.dart';
+import 'screens/auth_screen.dart';
 import 'screens/home_screen.dart';
-import 'screens/lock_screen.dart';
-import 'services/local_store.dart';
+import 'services/supabase_cloud_service.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -19,12 +18,9 @@ class ReportFlowMobileApp extends StatefulWidget {
 }
 
 class _ReportFlowMobileAppState extends State<ReportFlowMobileApp> {
-  final _store = LocalVaultStore();
+  final _cloud = SupabaseCloudService();
   ThemeMode _themeMode = ThemeMode.light;
-  bool _checked = false;
-  bool _hasVault = false;
-  VaultSnapshot? _snapshot;
-  String? _password;
+  bool _ready = false;
 
   @override
   void initState() {
@@ -35,12 +31,11 @@ class _ReportFlowMobileAppState extends State<ReportFlowMobileApp> {
   Future<void> _init() async {
     final prefs = await SharedPreferences.getInstance();
     final isDark = prefs.getBool('dark_mode') ?? false;
-    final hasVault = await _store.hasLocalVault();
+    await _cloud.loadSession();
     if (!mounted) return;
     setState(() {
       _themeMode = isDark ? ThemeMode.dark : ThemeMode.light;
-      _hasVault = hasVault;
-      _checked = true;
+      _ready = true;
     });
   }
 
@@ -67,29 +62,17 @@ class _ReportFlowMobileAppState extends State<ReportFlowMobileApp> {
         colorSchemeSeed: const Color(0xFF38BDF8),
         brightness: Brightness.dark,
       ),
-      home: !_checked
+      home: !_ready
           ? const Scaffold(body: Center(child: CircularProgressIndicator()))
-          : (_snapshot == null || _password == null)
-              ? LockScreen(
-                  hasExistingVault: _hasVault,
-                  onUnlocked: (snap, pass) {
-                    setState(() {
-                      _snapshot = snap;
-                      _password = pass;
-                      _hasVault = true;
-                    });
-                  },
+          : !_cloud.isAuthenticated
+              ? AuthScreen(
+                  cloud: _cloud,
+                  onAuthenticated: () => setState(() {}),
                 )
               : HomeScreen(
-                  snapshot: _snapshot!,
-                  password: _password!,
+                  cloud: _cloud,
                   onToggleTheme: _toggleTheme,
-                  onLock: () {
-                    setState(() {
-                      _snapshot = null;
-                      _password = null;
-                    });
-                  },
+                  onSignedOut: () => setState(() {}),
                 ),
     );
   }

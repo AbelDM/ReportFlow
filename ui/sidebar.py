@@ -32,6 +32,7 @@ class Sidebar(ctk.CTkFrame):
         on_open_settings: Callable[[], None],
         on_open_guide: Callable[[], None],
         on_open_author: Callable[[], None],
+        on_open_cloud_account: Callable[[], None],
         on_toggle_theme: Callable[[str], None],
         initial_theme: str = "Light",
     ) -> None:
@@ -68,6 +69,7 @@ class Sidebar(ctk.CTkFrame):
             on_open_settings=on_open_settings,
             on_open_guide=on_open_guide,
             on_open_author=on_open_author,
+            on_open_cloud_account=on_open_cloud_account,
         )
         self._build_footer(initial_theme)
 
@@ -198,11 +200,26 @@ class Sidebar(ctk.CTkFrame):
         on_open_settings: Callable[[], None],
         on_open_guide: Callable[[], None],
         on_open_author: Callable[[], None],
+        on_open_cloud_account: Callable[[], None],
     ) -> None:
         ctk.CTkFrame(self, height=1, fg_color=COLORS["border"]).pack(fill="x", padx=14, pady=(4, 6))
 
         actions_frame = ctk.CTkFrame(self, fg_color="transparent")
         actions_frame.pack(fill="x", padx=12, pady=(0, 6))
+
+        self.cloud_btn = ctk.CTkButton(
+            actions_frame,
+            text="☁  Cuenta y Sync (Móvil)",
+            anchor="w",
+            height=34,
+            corner_radius=8,
+            font=ctk.CTkFont(size=12, weight="bold"),
+            fg_color=COLORS["sky_soft"],
+            hover_color=COLORS["bg_active"],
+            text_color=COLORS["sky"],
+            command=on_open_cloud_account,
+        )
+        self.cloud_btn.pack(fill="x", pady=(0, 4))
 
         specs = [
             ("🏷  Categorías", on_manage_categories),
@@ -216,7 +233,7 @@ class Sidebar(ctk.CTkFrame):
                 actions_frame,
                 text=label,
                 anchor="w",
-                height=30,
+                height=29,
                 corner_radius=8,
                 font=ctk.CTkFont(size=12),
                 fg_color="transparent",
@@ -224,6 +241,12 @@ class Sidebar(ctk.CTkFrame):
                 text_color=COLORS["text_primary"],
                 command=cmd,
             ).pack(fill="x", pady=1)
+
+    def set_cloud_status(self, email: str) -> None:
+        if email:
+            self.cloud_btn.configure(text=f"☁  {truncate_text(email, 22)}")
+        else:
+            self.cloud_btn.configure(text="☁  Iniciar sesión (Sync)")
 
     def _build_footer(self, initial_theme: str) -> None:
         ctk.CTkFrame(self, height=1, fg_color=COLORS["border"]).pack(fill="x", padx=14, pady=(4, 8))
