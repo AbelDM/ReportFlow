@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import threading
 from datetime import datetime
-from tkinter import filedialog, messagebox
+from tkinter import colorchooser, filedialog, messagebox
 from typing import Any
 
 import customtkinter as ctk
@@ -24,6 +24,7 @@ from utils.helpers import (
     build_export_filename,
     infer_months_and_year,
     iso_to_display_date,
+    normalize_hex_color,
     open_evidence,
     slugify_text,
     sync_report_to_cloud,
@@ -227,8 +228,34 @@ class ExportReportDialog(ctk.CTkToplevel):
 
         e_year = ctk.CTkEntry(card, height=34, corner_radius=8)
         e_year.insert(0, defaults.get("report_year", ""))
-        e_year.grid(row=7, column=1, sticky="ew", padx=(6, 14), pady=(0, 14))
+        e_year.grid(row=7, column=1, sticky="ew", padx=(6, 14), pady=(0, 10))
         self._entries["report_year"] = e_year
+
+        # Opciones rápidas de color de cuadros y firma del responsable
+        opt_row = ctk.CTkFrame(card, fg_color=COLORS["bg_card_alt"], corner_radius=8)
+        opt_row.grid(row=8, column=0, columnspan=2, sticky="ew", padx=14, pady=(2, 14))
+
+        self._include_sig_var = ctk.BooleanVar(value=True)
+        ctk.CTkSwitch(
+            opt_row,
+            text="Incluir firma al final",
+            variable=self._include_sig_var,
+            font=ctk.CTkFont(size=12, weight="bold"),
+        ).pack(side="left", padx=10, pady=8)
+
+        self._selected_color = normalize_hex_color(defaults.get("report_color"), "#1E3A5F")
+        self._color_btn = ctk.CTkButton(
+            opt_row,
+            text=f"🎨 Color ({self._selected_color})",
+            width=142,
+            height=30,
+            corner_radius=8,
+            fg_color=self._selected_color,
+            hover_color=self._selected_color,
+            text_color="#FFFFFF",
+            command=self._pick_color,
+        )
+        self._color_btn.pack(side="right", padx=10, pady=8)
 
         footer = ctk.CTkFrame(wrapper, fg_color="transparent")
         footer.pack(fill="x", padx=16, pady=(0, 14))
@@ -257,9 +284,19 @@ class ExportReportDialog(ctk.CTkToplevel):
             command=self._confirm,
         ).pack(side="right")
 
-        center_window(self, 560, 420, parent)
+        center_window(self, 560, 470, parent)
         self.grab_set()
         self._entries["report_title"].focus_set()
+
+    def _pick_color(self) -> None:
+        chosen = colorchooser.askcolor(color=self._selected_color, title="Color de los cuadros", parent=self)
+        if chosen and chosen[1]:
+            self._selected_color = normalize_hex_color(chosen[1])
+            self._color_btn.configure(
+                text=f"🎨 Color ({self._selected_color})",
+                fg_color=self._selected_color,
+                hover_color=self._selected_color,
+            )
 
     def _confirm(self) -> None:
         title = self._entries["report_title"].get().strip()
@@ -270,7 +307,10 @@ class ExportReportDialog(ctk.CTkToplevel):
                 parent=self,
             )
             return
-        self.result = {k: e.get().strip() for k, e in self._entries.items()}
+        res = {k: e.get().strip() for k, e in self._entries.items()}
+        res["report_color"] = self._selected_color
+        res["include_signature"] = "1" if self._include_sig_var.get() else "0"
+        self.result = res
         self.destroy()
 
 
@@ -1423,6 +1463,7 @@ class ReportFlowApp(ctk.CTk):
             "project_name": project_name,
             "author_name": settings.get("author_name", "Abel Daza").strip() or "Abel Daza",
             "author_role": settings.get("author_role", "").strip(),
+            "report_color": normalize_hex_color(settings.get("report_color"), "#1E3A5F"),
             "reported_months": months_str,
             "report_year": year_str,
         }
@@ -1456,6 +1497,11 @@ class ReportFlowApp(ctk.CTk):
             "generated_at": now.strftime("%d/%m/%Y %H:%M"),
             "org_name": settings.get("org_name", "").strip(),
             "org_logo_path": settings.get("org_logo_path", "").strip(),
+            "author_signature_path": settings.get("author_signature_path", "").strip(),
+            "include_signature": fields.get("include_signature", "1") == "1",
+            "report_color": normalize_hex_color(
+                fields.get("report_color") or settings.get("report_color"), "#1E3A5F"
+            ),
             "kpis": self.db.compute_kpis(self._filtered_activities),
         }
 

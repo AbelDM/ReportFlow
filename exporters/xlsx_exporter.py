@@ -11,7 +11,7 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 from PIL import Image as PILImage
 
-from utils.helpers import build_hyperlink_target, iso_to_display_date
+from utils.helpers import build_hyperlink_target, iso_to_display_date, normalize_hex_color
 
 NAVY_FILL = PatternFill(start_color="1E3A5F", end_color="1E3A5F", fill_type="solid")
 ALT_FILL = PatternFill(start_color="F4F6F9", end_color="F4F6F9", fill_type="solid")
@@ -82,6 +82,14 @@ def export_activities_to_xlsx(
     org_name = (metadata.get("org_name") or "").strip()
     org_logo_path = Path(metadata.get("org_logo_path", "")) if metadata.get("org_logo_path") else None
     has_logo = bool(org_logo_path and org_logo_path.exists() and org_logo_path.is_file())
+    sig_path = Path(metadata.get("author_signature_path", "")) if metadata.get("author_signature_path") else None
+    has_sig = bool(sig_path and sig_path.exists() and sig_path.is_file())
+    include_signature = bool(metadata.get("include_signature", True))
+
+    theme_hex = normalize_hex_color(metadata.get("report_color"), "#1E3A5F").lstrip("#")
+    theme_fill = PatternFill(start_color=theme_hex, end_color=theme_hex, fill_type="solid")
+    theme_section_font = Font(name="Calibri", size=11, bold=True, color=theme_hex)
+    theme_bold_font = Font(name="Calibri", size=10, bold=True, color=theme_hex)
 
     distinct_projects = {a.get("project_id") for a in activities if a.get("project_id") is not None}
     show_project_cols = len(distinct_projects) > 1
@@ -106,7 +114,7 @@ def export_activities_to_xlsx(
     title_cell = ws["A1"]
     title_cell.value = banner_text
     title_cell.font = TITLE_FONT
-    title_cell.fill = NAVY_FILL
+    title_cell.fill = theme_fill
     title_cell.alignment = Alignment(horizontal="left", vertical="center", indent=1)
     ws.row_dimensions[1].height = 46 if has_logo else 32
 
@@ -137,7 +145,7 @@ def export_activities_to_xlsx(
         ws.merge_cells(start_row=idx, start_column=1, end_row=idx, end_column=2)
         ws.merge_cells(start_row=idx, start_column=3, end_row=idx, end_column=num_cols)
         c_lbl = ws.cell(row=idx, column=1, value=f"{label}:")
-        c_lbl.font = META_LABEL_FONT
+        c_lbl.font = theme_bold_font
         c_lbl.fill = SUBHEADER_FILL
         c_lbl.alignment = Alignment(horizontal="left", vertical="center", indent=1)
 
@@ -149,7 +157,7 @@ def export_activities_to_xlsx(
             ws.cell(row=idx, column=col_i).border = THIN_BORDER
 
     section_row = 9
-    ws.cell(row=section_row, column=1, value="1. Detalle de Actividades").font = SECTION_FONT
+    ws.cell(row=section_row, column=1, value="1. Detalle de Actividades").font = theme_section_font
     ws.row_dimensions[section_row].height = 22
 
     header_row_idx = 10
@@ -157,7 +165,7 @@ def export_activities_to_xlsx(
     for col_idx, header in enumerate(headers, start=1):
         cell = ws.cell(row=header_row_idx, column=col_idx, value=header)
         cell.font = HEADER_FONT
-        cell.fill = NAVY_FILL
+        cell.fill = theme_fill
         cell.border = THIN_BORDER
         cell.alignment = Alignment(horizontal="center" if col_idx == 1 else "left", vertical="center")
 
@@ -241,7 +249,7 @@ def export_activities_to_xlsx(
     ws_sum.merge_cells("A1:C1")
     ws_sum["A1"].value = f"2. Resumen Ejecutivo — {report_title}"
     ws_sum["A1"].font = TITLE_FONT
-    ws_sum["A1"].fill = NAVY_FILL
+    ws_sum["A1"].fill = theme_fill
     ws_sum["A1"].alignment = Alignment(horizontal="left", vertical="center", indent=1)
     ws_sum.row_dimensions[1].height = 28
 
@@ -261,12 +269,12 @@ def export_activities_to_xlsx(
         c2.alignment = Alignment(horizontal="center" if isinstance(k_val, int) else "left")
 
     cat_title_row = 7
-    ws_sum.cell(row=cat_title_row, column=1, value="Distribución por Categoría").font = SECTION_FONT
+    ws_sum.cell(row=cat_title_row, column=1, value="Distribución por Categoría").font = theme_section_font
     cat_hdr_row = cat_title_row + 1
     for c_i, text in enumerate(["Categoría", "Cantidad", "Porcentaje"], start=1):
         cell = ws_sum.cell(row=cat_hdr_row, column=c_i, value=text)
         cell.font = HEADER_FONT
-        cell.fill = NAVY_FILL
+        cell.fill = theme_fill
         cell.border = THIN_BORDER
         cell.alignment = Alignment(horizontal="left" if c_i == 1 else "center", vertical="center")
 
@@ -302,12 +310,12 @@ def export_activities_to_xlsx(
         cell.alignment = Alignment(horizontal="left" if c_i == 1 else "center")
 
     proj_title_row = cat_total_row + 3
-    ws_sum.cell(row=proj_title_row, column=1, value="Distribución por Proyecto").font = SECTION_FONT
+    ws_sum.cell(row=proj_title_row, column=1, value="Distribución por Proyecto").font = theme_section_font
     proj_hdr_row = proj_title_row + 1
     for c_i, text in enumerate(["Proyecto", "Cantidad", "Porcentaje"], start=1):
         cell = ws_sum.cell(row=proj_hdr_row, column=c_i, value=text)
         cell.font = HEADER_FONT
-        cell.fill = NAVY_FILL
+        cell.fill = theme_fill
         cell.border = THIN_BORDER
         cell.alignment = Alignment(horizontal="left" if c_i == 1 else "center", vertical="center")
 
@@ -344,6 +352,28 @@ def export_activities_to_xlsx(
 
     _auto_fit_columns(ws_sum, min_width=16, max_width=52)
 
+    # Bloque de firma al final de la hoja Resumen
+    if include_signature:
+        sig_row = proj_total_row + 4
+        if has_sig and sig_path is not None:
+            try:
+                with PILImage.open(sig_path) as im:
+                    w_px, h_px = im.size
+                scale = 58 / max(1, h_px)
+                xl_sig = XLImage(str(sig_path))
+                xl_sig.height = int(h_px * scale)
+                xl_sig.width = int(w_px * scale)
+                ws_sum.add_image(xl_sig, f"A{sig_row}")
+                sig_row += 4
+            except Exception:
+                pass
+
+        ws_sum.cell(row=sig_row, column=1, value="________________________________________").font = BODY_FONT
+        c_nm = ws_sum.cell(row=sig_row + 1, column=1, value=author_name)
+        c_nm.font = theme_bold_font
+        if author_role and author_role != "—":
+            ws_sum.cell(row=sig_row + 2, column=1, value=author_role).font = BODY_FONT
+
     # Hoja 3 opcional: Evidencias (cuando alguna actividad tiene múltiples enlaces, todos clicables)
     if extra_links_needed:
         ws_ev = wb.create_sheet(title="Evidencias")
@@ -352,7 +382,7 @@ def export_activities_to_xlsx(
         for c_i, text in enumerate(ev_headers, start=1):
             cell = ws_ev.cell(row=1, column=c_i, value=text)
             cell.font = HEADER_FONT
-            cell.fill = NAVY_FILL
+            cell.fill = theme_fill
             cell.border = THIN_BORDER
         row_n = 2
         for act in activities:

@@ -15,7 +15,7 @@ from docx.oxml.ns import nsdecls, qn
 from docx.shared import Cm, Pt, RGBColor
 from PIL import Image as PILImage
 
-from utils.helpers import build_hyperlink_target, iso_to_display_date
+from utils.helpers import build_hyperlink_target, iso_to_display_date, normalize_hex_color
 
 NAVY_HEX = "1E3A5F"
 SKY_HEX = "38BDF8"
@@ -180,7 +180,7 @@ def _configure_footer(section) -> None:
     _add_page_number_field(p, "NUMPAGES")
 
 
-def _add_section_heading(doc: Document, title: str) -> None:
+def _add_section_heading(doc: Document, title: str, accent_rgb: RGBColor = NAVY_RGB) -> None:
     p = doc.add_paragraph()
     p.paragraph_format.space_before = Pt(14)
     p.paragraph_format.space_after = Pt(6)
@@ -198,7 +198,12 @@ def _add_section_heading(doc: Document, title: str) -> None:
     run.font.name = "Calibri"
     run.font.size = Pt(12.5)
     run.font.bold = True
-    run.font.color.rgb = NAVY_RGB
+    run.font.color.rgb = accent_rgb
+
+
+def _hex_to_rgb(hex_color: str) -> RGBColor:
+    h = hex_color.lstrip("#")
+    return RGBColor(int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))
 
 
 def _get_activity_evidences(act: dict[str, Any]) -> list[dict[str, str]]:
@@ -254,6 +259,13 @@ def export_activities_to_docx(
     report_year = metadata.get("report_year", "")
     org_logo_path = Path(metadata.get("org_logo_path", "")) if metadata.get("org_logo_path") else None
     has_logo = bool(org_logo_path and org_logo_path.exists() and org_logo_path.is_file())
+    sig_path = Path(metadata.get("author_signature_path", "")) if metadata.get("author_signature_path") else None
+    has_sig = bool(sig_path and sig_path.exists() and sig_path.is_file())
+    include_signature = bool(metadata.get("include_signature", True))
+
+    theme_hex_full = normalize_hex_color(metadata.get("report_color"), f"#{NAVY_HEX}")
+    theme_hex = theme_hex_full.lstrip("#")
+    theme_rgb = _hex_to_rgb(theme_hex_full)
 
     _configure_footer(section)
 
@@ -270,7 +282,7 @@ def export_activities_to_docx(
         logo_cell = banner.cell(0, 1)
         title_cell.width = Cm(21.7)
         logo_cell.width = Cm(5.0)
-        _set_cell_shading(logo_cell, NAVY_HEX)
+        _set_cell_shading(logo_cell, theme_hex)
         _set_cell_margins(logo_cell, top=110, bottom=110, left=100, right=160)
         logo_cell.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
         p_logo = logo_cell.paragraphs[0]
@@ -291,7 +303,7 @@ def export_activities_to_docx(
         title_cell.width = Cm(26.7)
 
     title_cell.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
-    _set_cell_shading(title_cell, NAVY_HEX)
+    _set_cell_shading(title_cell, theme_hex)
     _set_cell_margins(title_cell, top=150, bottom=150, left=220, right=160)
 
     org_name = (metadata.get("org_name") or "").strip()
@@ -347,7 +359,7 @@ def export_activities_to_docx(
         r_l.font.name = "Calibri"
         r_l.font.size = Pt(9.5)
         r_l.font.bold = True
-        r_l.font.color.rgb = NAVY_RGB
+        r_l.font.color.rgb = theme_rgb
 
         p_v = c_val.paragraphs[0]
         p_v.paragraph_format.space_after = Pt(0)
@@ -361,7 +373,7 @@ def export_activities_to_docx(
     show_project_per_row = len(distinct_projects) > 1
 
     # 2. Detalle de Actividades
-    _add_section_heading(doc, "1. Detalle de Actividades")
+    _add_section_heading(doc, "1. Detalle de Actividades", theme_rgb)
 
     detail_widths = [Cm(2.5), Cm(9.8), Cm(5.0), Cm(4.8), Cm(4.6)]
     detail_headers = ["Fecha", "Actividad", "Categoría", "Indicador", "Evidencia"]
@@ -378,7 +390,7 @@ def export_activities_to_docx(
         cell = header_row.cells[c_idx]
         cell.width = detail_widths[c_idx]
         cell.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
-        _set_cell_shading(cell, NAVY_HEX)
+        _set_cell_shading(cell, theme_hex)
         _set_cell_margins(cell, top=90, bottom=90, left=100, right=100)
         p = cell.paragraphs[0]
         p.alignment = WD_ALIGN_PARAGRAPH.CENTER if c_idx == 0 else WD_ALIGN_PARAGRAPH.LEFT
@@ -490,18 +502,18 @@ def export_activities_to_docx(
     project_count = int(kpis.get("project_count", 0))
     by_category = kpis.get("by_category", [])
 
-    _add_section_heading(doc, "2. Resumen Ejecutivo")
+    _add_section_heading(doc, "2. Resumen Ejecutivo", theme_rgb)
 
     p_summary = doc.add_paragraph()
     p_summary.paragraph_format.space_after = Pt(6)
     r_sum_1 = p_summary.add_run("Total de actividades reportadas: ")
     r_sum_1.font.bold = True
-    r_sum_1.font.color.rgb = NAVY_RGB
+    r_sum_1.font.color.rgb = theme_rgb
     p_summary.add_run(f"{total_count}   |   ")
 
     r_sum_2 = p_summary.add_run("Proyectos incluidos: ")
     r_sum_2.font.bold = True
-    r_sum_2.font.color.rgb = NAVY_RGB
+    r_sum_2.font.color.rgb = theme_rgb
     p_summary.add_run(f"{project_count}")
 
     if by_category:
@@ -520,7 +532,7 @@ def export_activities_to_docx(
             cell = hdr_row.cells[c_idx]
             cell.width = cat_widths[c_idx]
             cell.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
-            _set_cell_shading(cell, NAVY_HEX)
+            _set_cell_shading(cell, theme_hex)
             _set_cell_margins(cell, top=80, bottom=80, left=110, right=110)
             p = cell.paragraphs[0]
             p.alignment = WD_ALIGN_PARAGRAPH.LEFT if c_idx == 0 else WD_ALIGN_PARAGRAPH.CENTER
@@ -562,7 +574,60 @@ def export_activities_to_docx(
             r = p.add_run(val)
             r.font.bold = True
             r.font.size = Pt(9.5)
-            r.font.color.rgb = NAVY_RGB
+            r.font.color.rgb = theme_rgb
+
+    # 4. Bloque de firma del responsable al final del informe
+    if include_signature:
+        spacer = doc.add_paragraph()
+        spacer.paragraph_format.space_before = Pt(22)
+        spacer.paragraph_format.space_after = Pt(4)
+
+        sig_table = doc.add_table(rows=1, cols=1)
+        sig_table.alignment = WD_TABLE_ALIGNMENT.CENTER
+        sig_table.autofit = False
+        _set_no_borders(sig_table)
+        sig_cell = sig_table.cell(0, 0)
+        sig_cell.width = Cm(10.0)
+        _set_row_cant_split(sig_table.rows[0])
+
+        if has_sig and sig_path is not None:
+            p_img = sig_cell.paragraphs[0]
+            p_img.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            p_img.paragraph_format.space_after = Pt(2)
+            try:
+                with PILImage.open(sig_path) as im:
+                    w_px, h_px = im.size
+                max_w_cm, max_h_cm = 5.5, 2.0
+                ratio = w_px / max(1, h_px)
+                target_h = min(max_h_cm, max_w_cm / max(0.1, ratio))
+                p_img.add_run().add_picture(str(sig_path), height=Cm(target_h))
+            except Exception:
+                pass
+            p_line = sig_cell.add_paragraph()
+        else:
+            p_line = sig_cell.paragraphs[0]
+
+        p_line.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        p_line.paragraph_format.space_after = Pt(2)
+        r_line = p_line.add_run("________________________________________")
+        r_line.font.size = Pt(9.0)
+        r_line.font.color.rgb = MUTED_RGB
+
+        p_name = sig_cell.add_paragraph()
+        p_name.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        p_name.paragraph_format.space_after = Pt(1)
+        r_name = p_name.add_run(author_name)
+        r_name.font.bold = True
+        r_name.font.size = Pt(10.5)
+        r_name.font.color.rgb = theme_rgb
+
+        if author_role and author_role != "—":
+            p_role = sig_cell.add_paragraph()
+            p_role.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            p_role.paragraph_format.space_after = Pt(0)
+            r_role = p_role.add_run(author_role)
+            r_role.font.size = Pt(9.5)
+            r_role.font.color.rgb = MUTED_RGB
 
     doc.save(str(dest))
     return dest

@@ -81,14 +81,9 @@ class _AuthScreenState extends State<AuthScreen> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Container(
-                      width: 68,
-                      height: 68,
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF1E3A5F),
-                        borderRadius: BorderRadius.circular(18),
-                      ),
-                      child: const Icon(Icons.cloud_sync_rounded, color: Color(0xFF38BDF8), size: 36),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(18),
+                      child: Image.asset('assets/app_icon.png', width: 72, height: 72),
                     ),
                     const SizedBox(height: 16),
                     const Text(

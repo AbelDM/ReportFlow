@@ -1,7 +1,7 @@
 name: reportflow_mobile
 description: ReportFlow Mobile - Actividades e Informes sincronizados por usuario con ReportFlow Desktop.
 publish_to: 'none'
-version: 1.4.0+2
+version: 1.5.0+3
 
 environment:
   sdk: '>=3.4.0 <4.0.0'
@@ -27,3 +27,5 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/app_icon.png

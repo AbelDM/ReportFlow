@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from pathlib import Path
-from tkinter import filedialog, messagebox
+from tkinter import colorchooser, filedialog, messagebox
 from typing import Any, Callable
 
 import customtkinter as ctk
@@ -15,7 +15,9 @@ from ui.theme import COLORS, DatePickerField, center_window
 from utils.helpers import (
     apply_window_icon,
     detect_cloud_folders,
+    normalize_hex_color,
     open_evidence,
+    save_author_signature,
     save_org_logo,
     slugify_text,
 )
@@ -534,6 +536,7 @@ class SettingsModal(ctk.CTkToplevel):
         self.on_reminders_changed = on_reminders_changed
         self.on_test_reminder = on_test_reminder
         self._logo_preview_img: ctk.CTkImage | None = None
+        self._sig_preview_img: ctk.CTkImage | None = None
 
         self.title("Configuración y Gestión — ReportFlow")
         self.resizable(True, True)
@@ -673,6 +676,115 @@ class SettingsModal(ctk.CTkToplevel):
 
         self._refresh_logo_preview(settings.get("org_logo_path", ""))
 
+        # Firma del responsable (aparece al final del informe junto al nombre y cargo)
+        ctk.CTkLabel(
+            card,
+            text="Firma del responsable (aparece al final de Word, PDF y Excel junto a su nombre y cargo)",
+            font=ctk.CTkFont(size=12, weight="bold"),
+            anchor="w",
+        ).pack(fill="x", padx=16, pady=(12, 6))
+
+        sig_row = ctk.CTkFrame(card, fg_color=COLORS["bg_card_alt"], corner_radius=10)
+        sig_row.pack(fill="x", padx=16, pady=(0, 8))
+
+        self.sig_preview_label = ctk.CTkLabel(
+            sig_row,
+            text="Sin firma",
+            width=120,
+            height=54,
+            fg_color=COLORS["bg_card"],
+            corner_radius=8,
+            font=ctk.CTkFont(size=11),
+            text_color=COLORS["text_muted"],
+        )
+        self.sig_preview_label.pack(side="left", padx=10, pady=8)
+
+        sig_btns = ctk.CTkFrame(sig_row, fg_color="transparent")
+        sig_btns.pack(side="left", fill="x", expand=True, padx=6)
+
+        self.sig_status_label = ctk.CTkLabel(
+            sig_btns,
+            text="Sube una imagen PNG (preferiblemente fondo transparente) con la firma del responsable.",
+            font=ctk.CTkFont(size=11),
+            text_color=COLORS["text_secondary"],
+            anchor="w",
+        )
+        self.sig_status_label.pack(fill="x", pady=(0, 6))
+
+        sb_row = ctk.CTkFrame(sig_btns, fg_color="transparent")
+        sb_row.pack(fill="x")
+        ctk.CTkButton(
+            sb_row,
+            text="✍  Subir firma",
+            width=126,
+            height=30,
+            corner_radius=8,
+            fg_color=COLORS["navy"],
+            hover_color=COLORS["navy_hover"],
+            command=self._upload_author_signature,
+        ).pack(side="left")
+
+        ctk.CTkButton(
+            sb_row,
+            text="Quitar firma",
+            width=96,
+            height=30,
+            corner_radius=8,
+            fg_color=COLORS["bg_hover"],
+            hover_color=COLORS["bg_active"],
+            text_color=COLORS["danger"],
+            command=self._clear_author_signature,
+        ).pack(side="left", padx=(8, 0))
+
+        self._refresh_sig_preview(settings.get("author_signature_path", ""))
+
+        # Color de fondo de los cuadros / encabezados del informe
+        ctk.CTkLabel(
+            card,
+            text="Color de fondo de los cuadros del informe (Word, PDF y Excel)",
+            font=ctk.CTkFont(size=12, weight="bold"),
+            anchor="w",
+        ).pack(fill="x", padx=16, pady=(12, 6))
+
+        color_row = ctk.CTkFrame(card, fg_color=COLORS["bg_card_alt"], corner_radius=10)
+        color_row.pack(fill="x", padx=16, pady=(0, 8))
+
+        initial_color = normalize_hex_color(settings.get("report_color"), "#1E3A5F")
+        self.report_color_swatch = ctk.CTkFrame(
+            color_row, width=36, height=30, corner_radius=6, fg_color=initial_color
+        )
+        self.report_color_swatch.pack(side="left", padx=(10, 8), pady=8)
+
+        self.report_color_entry = ctk.CTkEntry(color_row, width=96, height=30, corner_radius=6)
+        self.report_color_entry.insert(0, initial_color)
+        self.report_color_entry.pack(side="left", padx=(0, 8), pady=8)
+        self.report_color_entry.bind("<KeyRelease>", self._on_color_typed)
+
+        ctk.CTkButton(
+            color_row,
+            text="🎨 Elegir color",
+            width=116,
+            height=30,
+            corner_radius=8,
+            fg_color=COLORS["bg_hover"],
+            hover_color=COLORS["bg_active"],
+            text_color=COLORS["text_primary"],
+            command=self._pick_report_color,
+        ).pack(side="left", padx=(0, 10), pady=8)
+
+        presets = ("#1E3A5F", "#0F766E", "#1D4ED8", "#4338CA", "#166534", "#881337", "#7C2D12", "#334155")
+        for hex_c in presets:
+            ctk.CTkButton(
+                color_row,
+                text="",
+                width=24,
+                height=24,
+                corner_radius=6,
+                fg_color=hex_c,
+                hover_color=hex_c,
+                command=lambda _c=hex_c: self._set_report_color(_c),
+            ).pack(side="left", padx=2, pady=8)
+
         ctk.CTkLabel(
             card, text="Tema de la interfaz", font=ctk.CTkFont(size=12, weight="bold"), anchor="w"
         ).pack(fill="x", padx=16, pady=(12, 4))
@@ -761,6 +873,61 @@ class SettingsModal(ctk.CTkToplevel):
         self.db.set_setting("org_logo_path", "")
         self._refresh_logo_preview("")
 
+    def _refresh_sig_preview(self, sig_path_str: str) -> None:
+        p = Path(sig_path_str) if sig_path_str else None
+        if p and p.exists() and p.is_file():
+            try:
+                pil = Image.open(p)
+                pil.thumbnail((110, 48))
+                self._sig_preview_img = ctk.CTkImage(light_image=pil, dark_image=pil, size=pil.size)
+                self.sig_preview_label.configure(image=self._sig_preview_img, text="")
+                self.sig_status_label.configure(text=f"Firma cargada: {p.name}")
+                return
+            except Exception:
+                pass
+        self._sig_preview_img = None
+        self.sig_preview_label.configure(image=None, text="Sin firma")
+        self.sig_status_label.configure(
+            text="Sube una imagen PNG (preferiblemente fondo transparente) con la firma del responsable."
+        )
+
+    def _upload_author_signature(self) -> None:
+        selected = filedialog.askopenfilename(
+            parent=self,
+            title="Seleccionar imagen de firma del responsable",
+            filetypes=[("Imágenes", "*.png *.jpg *.jpeg *.webp"), ("Todos los archivos", "*.*")],
+        )
+        if not selected:
+            return
+        try:
+            saved = save_author_signature(selected)
+            self.db.set_setting("author_signature_path", str(saved))
+            self._refresh_sig_preview(str(saved))
+        except Exception as exc:
+            messagebox.showerror("Error al cargar firma", str(exc), parent=self)
+
+    def _clear_author_signature(self) -> None:
+        self.db.set_setting("author_signature_path", "")
+        self._refresh_sig_preview("")
+
+    def _set_report_color(self, hex_color: str) -> None:
+        norm = normalize_hex_color(hex_color)
+        self.report_color_entry.delete(0, "end")
+        self.report_color_entry.insert(0, norm)
+        self.report_color_swatch.configure(fg_color=norm)
+
+    def _on_color_typed(self, _event=None) -> None:
+        raw = self.report_color_entry.get().strip()
+        norm = normalize_hex_color(raw, "")
+        if norm:
+            self.report_color_swatch.configure(fg_color=norm)
+
+    def _pick_report_color(self) -> None:
+        current = normalize_hex_color(self.report_color_entry.get())
+        chosen = colorchooser.askcolor(color=current, title="Color de fondo de los cuadros", parent=self)
+        if chosen and chosen[1]:
+            self._set_report_color(chosen[1])
+
     def _trigger_update_check(self) -> None:
         if self.on_check_updates:
             self.on_check_updates(self)
@@ -771,6 +938,7 @@ class SettingsModal(ctk.CTkToplevel):
             "org_name": self._setting_entries["org_name"].get().strip(),
             "author_name": self._setting_entries["author_name"].get().strip() or "Abel Daza",
             "author_role": self._setting_entries["author_role"].get().strip(),
+            "report_color": normalize_hex_color(self.report_color_entry.get()),
             "default_report_title": self._setting_entries["default_report_title"].get().strip()
             or "Informe de Actividades",
             "theme": theme_mode,

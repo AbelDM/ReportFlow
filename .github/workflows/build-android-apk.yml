@@ -29,11 +29,32 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Generate Android platform files
+      - name: Generate Android platform files and launcher icons
         working-directory: mobile
         run: |
           flutter create --platforms=android --org com.abeldaza --project-name reportflow_mobile .
           sed -i 's/android:label="reportflow_mobile"/android:label="ReportFlow"/' android/app/src/main/AndroidManifest.xml
+          python3 -m pip install --quiet Pillow
+          python3 - << 'EOF'
+          from pathlib import Path
+          from PIL import Image
+          src = Image.open("../assets/app_icon.png").convert("RGBA")
+          sizes = {
+              "mipmap-mdpi": 48,
+              "mipmap-hdpi": 72,
+              "mipmap-xhdpi": 96,
+              "mipmap-xxhdpi": 144,
+              "mipmap-xxxhdpi": 192,
+          }
+          res = Path("android/app/src/main/res")
+          for folder, px in sizes.items():
+              out_dir = res / folder
+              out_dir.mkdir(parents=True, exist_ok=True)
+              resized = src.resize((px, px), Image.Resampling.LANCZOS)
+              resized.save(out_dir / "ic_launcher.png", format="PNG")
+              resized.save(out_dir / "ic_launcher_round.png", format="PNG")
+          print("Launcher icons generated from Desktop app_icon.png")
+          EOF
 
       - name: Install Flutter dependencies
         working-directory: mobile

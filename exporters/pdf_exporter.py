@@ -14,9 +14,9 @@ from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import cm
 from reportlab.pdfgen import canvas
 from reportlab.platypus import Image as RLImage
-from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from reportlab.platypus import KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
-from utils.helpers import build_hyperlink_target, iso_to_display_date
+from utils.helpers import build_hyperlink_target, iso_to_display_date, normalize_hex_color
 
 NAVY = colors.HexColor("#1E3A5F")
 SKY_LIGHT = colors.HexColor("#BAE6FD")
@@ -93,6 +93,12 @@ def export_activities_to_pdf(
     report_year = metadata.get("report_year", "")
     org_logo_path = Path(metadata.get("org_logo_path", "")) if metadata.get("org_logo_path") else None
     has_logo = bool(org_logo_path and org_logo_path.exists() and org_logo_path.is_file())
+    sig_path = Path(metadata.get("author_signature_path", "")) if metadata.get("author_signature_path") else None
+    has_sig = bool(sig_path and sig_path.exists() and sig_path.is_file())
+    include_signature = bool(metadata.get("include_signature", True))
+
+    theme_hex = normalize_hex_color(metadata.get("report_color"), "#1E3A5F")
+    theme_color = colors.HexColor(theme_hex)
 
     doc = SimpleDocTemplate(
         str(dest),
@@ -129,7 +135,7 @@ def export_activities_to_pdf(
         fontName="Helvetica-Bold",
         fontSize=12,
         leading=15,
-        textColor=NAVY,
+        textColor=theme_color,
         spaceBefore=12,
         spaceAfter=6,
     )
@@ -145,7 +151,7 @@ def export_activities_to_pdf(
         "RFCellBold",
         parent=cell_style,
         fontName="Helvetica-Bold",
-        textColor=NAVY,
+        textColor=theme_color,
     )
     cell_center = ParagraphStyle("RFCellCenter", parent=cell_style, alignment=TA_CENTER)
     cell_center_bold = ParagraphStyle("RFCellCenterBold", parent=cell_bold, alignment=TA_CENTER)
@@ -191,7 +197,7 @@ def export_activities_to_pdf(
     banner_tbl.setStyle(
         TableStyle(
             [
-                ("BACKGROUND", (0, 0), (-1, -1), NAVY),
+                ("BACKGROUND", (0, 0), (-1, -1), theme_color),
                 ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
                 ("ALIGN", (-1, 0), (-1, -1), "RIGHT"),
                 ("LEFTPADDING", (0, 0), (-1, -1), 14),
@@ -283,7 +289,7 @@ def export_activities_to_pdf(
     col_widths = [2.5 * cm, 9.8 * cm, 5.0 * cm, 4.8 * cm, usable_w - 22.1 * cm]
     detail_tbl = Table(detail_data, colWidths=col_widths, repeatRows=1)
     detail_cmds = [
-        ("BACKGROUND", (0, 0), (-1, 0), NAVY),
+        ("BACKGROUND", (0, 0), (-1, 0), theme_color),
         ("GRID", (0, 0), (-1, -1), 0.45, BORDER),
         ("VALIGN", (0, 0), (-1, 0), "MIDDLE"),
         ("VALIGN", (0, 1), (-1, -1), "TOP"),
@@ -307,9 +313,9 @@ def export_activities_to_pdf(
     story.append(Paragraph("2. Resumen Ejecutivo", section_style))
     story.append(
         Paragraph(
-            f"<b><font color='#1E3A5F'>Total de actividades reportadas:</font></b> {total_count}"
+            f"<b><font color='{theme_hex}'>Total de actividades reportadas:</font></b> {total_count}"
             f"&nbsp;&nbsp;&nbsp;|&nbsp;&nbsp;&nbsp;"
-            f"<b><font color='#1E3A5F'>Proyectos incluidos:</font></b> {project_count}",
+            f"<b><font color='{theme_hex}'>Proyectos incluidos:</font></b> {project_count}",
             cell_style,
         )
     )
@@ -341,7 +347,7 @@ def export_activities_to_pdf(
 
         cat_tbl = Table(cat_data, colWidths=[14.2 * cm, 3.2 * cm, 3.3 * cm], repeatRows=1, hAlign="LEFT")
         cat_style_cmds = [
-            ("BACKGROUND", (0, 0), (-1, 0), NAVY),
+            ("BACKGROUND", (0, 0), (-1, 0), theme_color),
             ("BACKGROUND", (0, -1), (-1, -1), TOTAL_BG),
             ("GRID", (0, 0), (-1, -1), 0.5, BORDER),
             ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
@@ -355,6 +361,39 @@ def export_activities_to_pdf(
                 cat_style_cmds.append(("BACKGROUND", (0, r_i), (-1, r_i), ALT_ROW))
         cat_tbl.setStyle(TableStyle(cat_style_cmds))
         story.append(cat_tbl)
+
+    # 4. Bloque de firma del responsable al final del informe
+    if include_signature:
+        sig_block: list[Any] = [Spacer(1, 22)]
+        if has_sig and sig_path is not None:
+            try:
+                with PILImage.open(sig_path) as im:
+                    w_px, h_px = im.size
+                max_w, max_h = 5.5 * cm, 2.0 * cm
+                scale = min(max_w / max(1, w_px), max_h / max(1, h_px))
+                sig_img = RLImage(str(sig_path), width=w_px * scale, height=h_px * scale)
+                sig_img.hAlign = "CENTER"
+                sig_block.append(sig_img)
+                sig_block.append(Spacer(1, 3))
+            except Exception:
+                pass
+
+        sig_line_style = ParagraphStyle(
+            "RFSigLine", parent=cell_center, fontSize=9, textColor=TEXT_MUTED, spaceAfter=2
+        )
+        sig_name_style = ParagraphStyle(
+            "RFSigName", parent=cell_center_bold, fontSize=10.5, textColor=theme_color, spaceAfter=1
+        )
+        sig_role_style = ParagraphStyle(
+            "RFSigRole", parent=cell_center, fontSize=9.2, textColor=TEXT_MUTED, spaceAfter=0
+        )
+
+        sig_block.append(Paragraph("________________________________________", sig_line_style))
+        sig_block.append(Paragraph(escape(author_name), sig_name_style))
+        if author_role and author_role != "—":
+            sig_block.append(Paragraph(escape(author_role), sig_role_style))
+
+        story.append(KeepTogether(sig_block))
 
     doc.build(story, canvasmaker=_NumberedCanvas)
     return dest

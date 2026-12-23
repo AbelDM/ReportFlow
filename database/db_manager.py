@@ -35,6 +35,8 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "org_logo_path": "",
     "author_name": APP_AUTHOR,
     "author_role": "",
+    "author_signature_path": "",
+    "report_color": "#1E3A5F",
     "default_report_title": "Informe de Actividades",
     "theme": "Light",
     "reminders_enabled": "1",

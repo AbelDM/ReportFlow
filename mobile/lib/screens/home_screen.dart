@@ -226,7 +226,7 @@ class _HomeScreenState extends State<HomeScreen> {
             SizedBox(height: 6),
             Text('Teléfono / WhatsApp: +51 994447715'),
             SizedBox(height: 6),
-            Text('ReportFlow Mobile v1.4.0'),
+            Text('ReportFlow Mobile v1.5.0'),
           ],
         ),
         actions: [
@@ -493,10 +493,19 @@ class _HomeScreenState extends State<HomeScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisAlignment: MainAxisAlignment.end,
                 children: [
-                  const Text('ReportFlow Mobile', style: TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.bold)),
-                  const SizedBox(height: 4),
+                  Row(
+                    children: [
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(10),
+                        child: Image.asset('assets/app_icon.png', width: 40, height: 40),
+                      ),
+                      const SizedBox(width: 10),
+                      const Text('ReportFlow', style: TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.bold)),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
                   Text(widget.cloud.email, style: const TextStyle(color: Color(0xFFBAE6FD), fontSize: 12)),
-                  const Text('v1.4.0 · Sincronización en la nube', style: TextStyle(color: Color(0xFF94A3B8), fontSize: 11)),
+                  const Text('v1.5.0 · Sincronización en la nube', style: TextStyle(color: Color(0xFF94A3B8), fontSize: 11)),
                 ],
               ),
             ),

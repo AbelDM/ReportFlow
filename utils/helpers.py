@@ -442,7 +442,6 @@ def save_org_logo(source_image: str | Path) -> Path:
     if not src.exists() or not src.is_file():
         raise FileNotFoundError("La imagen seleccionada no existe.")
     dest = get_data_dir() / f"org_logo{src.suffix.lower() or '.png'}"
-    # Limpiar logos anteriores con otra extensión
     for old in get_data_dir().glob("org_logo.*"):
         if old != dest:
             try:
@@ -451,6 +450,32 @@ def save_org_logo(source_image: str | Path) -> Path:
                 pass
     shutil.copy2(src, dest)
     return dest
+
+
+def save_author_signature(source_image: str | Path) -> Path:
+    """Copia la imagen de firma del responsable dentro del directorio de datos persistente."""
+    src = Path(source_image)
+    if not src.exists() or not src.is_file():
+        raise FileNotFoundError("La imagen de firma seleccionada no existe.")
+    dest = get_data_dir() / f"author_signature{src.suffix.lower() or '.png'}"
+    for old in get_data_dir().glob("author_signature.*"):
+        if old != dest:
+            try:
+                old.unlink()
+            except Exception:
+                pass
+    shutil.copy2(src, dest)
+    return dest
+
+
+def normalize_hex_color(value: str | None, fallback: str = "#1E3A5F") -> str:
+    """Valida y normaliza un color hexadecimal en formato #RRGGBB."""
+    raw = (value or "").strip()
+    if raw and not raw.startswith("#"):
+        raw = "#" + raw
+    if re.fullmatch(r"#[0-9A-Fa-f]{6}", raw):
+        return raw.upper()
+    return fallback.upper()
 
 
 def play_notification_sound() -> None:
