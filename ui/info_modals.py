@@ -16,7 +16,7 @@ from utils.helpers import (
     apply_window_icon,
     get_logo_png_path,
 )
-from utils.version import APP_VERSION, GITHUB_REPO
+from utils.version import APP_VERSION
 
 
 class UserGuideModal(ctk.CTkToplevel):
@@ -87,7 +87,7 @@ class UserGuideModal(ctk.CTkToplevel):
             ),
             (
                 "6. Actualizaciones automáticas",
-                "Al abrir ReportFlow, el programa verifica silenciosamente si existe una nueva versión en GitHub Releases. "
+                "Al abrir ReportFlow, el programa verifica silenciosamente si existe una nueva versión disponible. "
                 "Cuando haya una actualización, podrás descargar e instalar la nueva versión sin perder tus datos.",
             ),
         ]
@@ -241,26 +241,14 @@ class AuthorModal(ctk.CTkToplevel):
 
         ctk.CTkButton(
             action_row,
-            text="💬  Contactar por WhatsApp",
-            height=36,
+            text="Contactar por WhatsApp",
+            height=38,
             corner_radius=8,
             font=ctk.CTkFont(size=12, weight="bold"),
             fg_color=COLORS["success"],
             hover_color=COLORS["success_hover"],
             command=lambda: webbrowser.open("https://wa.me/51994447715", new=2),
-        ).pack(side="left", fill="x", expand=True, padx=(0, 6))
-
-        ctk.CTkButton(
-            action_row,
-            text="🌐  GitHub",
-            width=120,
-            height=36,
-            corner_radius=8,
-            font=ctk.CTkFont(size=12, weight="bold"),
-            fg_color=COLORS["navy"],
-            hover_color=COLORS["navy_hover"],
-            command=lambda: webbrowser.open(f"https://github.com/{GITHUB_REPO}", new=2),
-        ).pack(side="left", padx=(6, 0))
+        ).pack(fill="x", expand=True)
 
         footer = ctk.CTkFrame(wrapper, fg_color="transparent")
         footer.pack(fill="x", padx=18, pady=(0, 14))

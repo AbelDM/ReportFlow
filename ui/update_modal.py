@@ -104,7 +104,7 @@ class UpdateAvailableModal(ctk.CTkToplevel):
         )
         self.later_btn.pack(side="right", padx=(8, 0))
 
-        action_label = "Actualizar ahora" if release.installer_url else "Ver descarga en GitHub"
+        action_label = "Actualizar ahora" if release.installer_url else "Descargar actualización"
         self.update_btn = ctk.CTkButton(
             footer,
             text=action_label,
@@ -193,7 +193,7 @@ class UpdateAvailableModal(ctk.CTkToplevel):
         messagebox.showerror(
             "Error al actualizar",
             f"No se pudo descargar o ejecutar el instalador:\n{exc}\n\n"
-            "Puedes descargarlo manualmente desde GitHub Releases.",
+            "Inténtalo nuevamente más tarde.",
             parent=self,
         )
 

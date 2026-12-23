@@ -29,7 +29,7 @@ from utils.vault_sync import (
     import_vault_to_db,
     sync_db_with_vault,
 )
-from utils.version import APP_VERSION, GITHUB_REPO
+from utils.version import APP_VERSION
 
 
 class QuickFolderDialog(ctk.CTkToplevel):
@@ -809,7 +809,7 @@ class SettingsModal(ctk.CTkToplevel):
         ).pack(fill="x")
         ctk.CTkLabel(
             version_box,
-            text=f"Repositorio: github.com/{GITHUB_REPO}",
+            text="Actualizaciones automáticas activas",
             font=ctk.CTkFont(size=11),
             text_color=COLORS["text_muted"],
             anchor="w",
@@ -817,10 +817,11 @@ class SettingsModal(ctk.CTkToplevel):
 
         ctk.CTkButton(
             update_row,
-            text="🔄  Buscar actualizaciones",
-            width=190,
+            text="Buscar actualizaciones",
+            width=185,
             height=34,
             corner_radius=8,
+            font=ctk.CTkFont(size=12, weight="bold"),
             fg_color=COLORS["navy"],
             hover_color=COLORS["navy_hover"],
             command=self._trigger_update_check,

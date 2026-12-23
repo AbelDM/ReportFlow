@@ -158,15 +158,17 @@ class ExportReportDialog(ctk.CTkToplevel):
         self.result: dict[str, str] | None = None
 
         self.title(f"Datos del informe {format_label} — {APP_NAME}")
-        self.resizable(False, False)
+        self.resizable(True, True)
+        self.minsize(520, 480)
         self.transient(parent)
         apply_window_icon(self)
 
         wrapper = ctk.CTkFrame(self, fg_color=COLORS["bg_app"], corner_radius=0)
         wrapper.pack(fill="both", expand=True)
 
+        # 1. Encabezado fijo arriba
         header = ctk.CTkFrame(wrapper, fg_color=COLORS["navy"], corner_radius=0, height=58)
-        header.pack(fill="x")
+        header.pack(side="top", fill="x")
         header.pack_propagate(False)
         ctk.CTkLabel(
             header,
@@ -176,8 +178,45 @@ class ExportReportDialog(ctk.CTkToplevel):
             anchor="w",
         ).pack(fill="x", padx=18, pady=15)
 
-        card = ctk.CTkFrame(wrapper, fg_color=COLORS["bg_card"], corner_radius=12)
-        card.pack(fill="both", expand=True, padx=16, pady=12)
+        # 2. Botonera fija abajo (siempre visible sin importar el escalado DPI)
+        footer_bar = ctk.CTkFrame(
+            wrapper,
+            fg_color=COLORS["bg_card"],
+            corner_radius=0,
+            border_width=1,
+            border_color=COLORS["border"],
+            height=62,
+        )
+        footer_bar.pack(side="bottom", fill="x")
+        footer_bar.pack_propagate(False)
+
+        ctk.CTkButton(
+            footer_bar,
+            text="Cancelar",
+            width=110,
+            height=38,
+            corner_radius=8,
+            fg_color=COLORS["bg_hover"],
+            hover_color=COLORS["bg_active"],
+            text_color=COLORS["text_primary"],
+            command=self.destroy,
+        ).pack(side="right", padx=(8, 16), pady=12)
+
+        ctk.CTkButton(
+            footer_bar,
+            text="✓  Confirmar y generar",
+            width=195,
+            height=38,
+            corner_radius=8,
+            font=ctk.CTkFont(size=13, weight="bold"),
+            fg_color=COLORS["primary"],
+            hover_color=COLORS["primary_hover"],
+            command=self._confirm,
+        ).pack(side="right", pady=12)
+
+        # 3. Formulario desplazable en el centro
+        card = ctk.CTkScrollableFrame(wrapper, fg_color=COLORS["bg_card"], corner_radius=12)
+        card.pack(side="top", fill="both", expand=True, padx=16, pady=12)
         card.grid_columnconfigure(0, weight=1)
         card.grid_columnconfigure(1, weight=1)
 
@@ -223,7 +262,7 @@ class ExportReportDialog(ctk.CTkToplevel):
 
         e_months = ctk.CTkEntry(card, height=34, corner_radius=8)
         e_months.insert(0, defaults.get("reported_months", ""))
-        e_months.grid(row=7, column=0, sticky="ew", padx=(14, 6), pady=(0, 14))
+        e_months.grid(row=7, column=0, sticky="ew", padx=(14, 6), pady=(0, 10))
         self._entries["reported_months"] = e_months
 
         e_year = ctk.CTkEntry(card, height=34, corner_radius=8)
@@ -231,9 +270,8 @@ class ExportReportDialog(ctk.CTkToplevel):
         e_year.grid(row=7, column=1, sticky="ew", padx=(6, 14), pady=(0, 10))
         self._entries["report_year"] = e_year
 
-        # Opciones rápidas de color de cuadros y firma del responsable
         opt_row = ctk.CTkFrame(card, fg_color=COLORS["bg_card_alt"], corner_radius=8)
-        opt_row.grid(row=8, column=0, columnspan=2, sticky="ew", padx=14, pady=(2, 14))
+        opt_row.grid(row=8, column=0, columnspan=2, sticky="ew", padx=14, pady=(2, 12))
 
         self._include_sig_var = ctk.BooleanVar(value=True)
         ctk.CTkSwitch(
@@ -246,8 +284,8 @@ class ExportReportDialog(ctk.CTkToplevel):
         self._selected_color = normalize_hex_color(defaults.get("report_color"), "#1E3A5F")
         self._color_btn = ctk.CTkButton(
             opt_row,
-            text=f"🎨 Color ({self._selected_color})",
-            width=142,
+            text=f"Color ({self._selected_color})",
+            width=136,
             height=30,
             corner_radius=8,
             fg_color=self._selected_color,
@@ -257,34 +295,7 @@ class ExportReportDialog(ctk.CTkToplevel):
         )
         self._color_btn.pack(side="right", padx=10, pady=8)
 
-        footer = ctk.CTkFrame(wrapper, fg_color="transparent")
-        footer.pack(fill="x", padx=16, pady=(0, 14))
-
-        ctk.CTkButton(
-            footer,
-            text="Cancelar",
-            width=100,
-            height=36,
-            corner_radius=8,
-            fg_color=COLORS["bg_hover"],
-            hover_color=COLORS["bg_active"],
-            text_color=COLORS["text_primary"],
-            command=self.destroy,
-        ).pack(side="right", padx=(8, 0))
-
-        ctk.CTkButton(
-            footer,
-            text="Elegir destino y generar",
-            width=185,
-            height=36,
-            corner_radius=8,
-            font=ctk.CTkFont(size=12, weight="bold"),
-            fg_color=COLORS["primary"],
-            hover_color=COLORS["primary_hover"],
-            command=self._confirm,
-        ).pack(side="right")
-
-        center_window(self, 560, 470, parent)
+        center_window(self, 600, 560, parent)
         self.grab_set()
         self._entries["report_title"].focus_set()
 
@@ -293,7 +304,7 @@ class ExportReportDialog(ctk.CTkToplevel):
         if chosen and chosen[1]:
             self._selected_color = normalize_hex_color(chosen[1])
             self._color_btn.configure(
-                text=f"🎨 Color ({self._selected_color})",
+                text=f"Color ({self._selected_color})",
                 fg_color=self._selected_color,
                 hover_color=self._selected_color,
             )
@@ -405,12 +416,14 @@ class ReportFlowApp(ctk.CTk):
     def _build_top_header(self) -> None:
         header = ctk.CTkFrame(self.main_area, fg_color="transparent")
         header.grid(row=0, column=0, sticky="ew", padx=22, pady=(16, 10))
+        header.grid_columnconfigure(0, weight=1)
+        header.grid_columnconfigure(1, weight=0)
 
         left = ctk.CTkFrame(header, fg_color="transparent")
-        left.pack(side="left", fill="x", expand=True)
+        left.grid(row=0, column=0, sticky="ew", padx=(0, 14))
 
         badge_row = ctk.CTkFrame(left, fg_color="transparent")
-        badge_row.pack(fill="x", pady=(0, 2))
+        badge_row.pack(fill="x", pady=(0, 3))
 
         self.context_badge = ctk.CTkLabel(
             badge_row,
@@ -426,9 +439,9 @@ class ReportFlowApp(ctk.CTk):
 
         self.quick_edit_ctx_btn = ctk.CTkButton(
             badge_row,
-            text="✎ Editar",
-            width=84,
-            height=22,
+            text="Editar",
+            width=96,
+            height=24,
             corner_radius=6,
             font=ctk.CTkFont(size=11, weight="bold"),
             fg_color=COLORS["bg_hover"],
@@ -456,12 +469,12 @@ class ReportFlowApp(ctk.CTk):
         self.view_subtitle_label.pack(fill="x")
 
         actions = ctk.CTkFrame(header, fg_color="transparent")
-        actions.pack(side="right", pady=(6, 0))
+        actions.grid(row=0, column=1, sticky="e")
 
         ctk.CTkButton(
             actions,
             text="+ Nueva Actividad",
-            width=152,
+            width=158,
             height=40,
             corner_radius=10,
             font=ctk.CTkFont(size=13, weight="bold"),
@@ -633,7 +646,7 @@ class ReportFlowApp(ctk.CTk):
         self.kpi_total_val, self.kpi_total_sub = self._create_kpi_card(
             kpi_row,
             col=0,
-            icon="📋",
+            badge="ACT",
             title="Actividades filtradas",
             icon_bg=COLORS["badge_bg"],
             icon_fg=COLORS["primary"],
@@ -641,7 +654,7 @@ class ReportFlowApp(ctk.CTk):
         self.kpi_projects_val, self.kpi_projects_sub = self._create_kpi_card(
             kpi_row,
             col=1,
-            icon="🗂",
+            badge="PRY",
             title="Proyectos incluidos",
             icon_bg=COLORS["sky_soft"],
             icon_fg=COLORS["sky"],
@@ -649,7 +662,7 @@ class ReportFlowApp(ctk.CTk):
         self.kpi_top_cat_val, self.kpi_top_cat_sub = self._create_kpi_card(
             kpi_row,
             col=2,
-            icon="🏷",
+            badge="TOP",
             title="Categoría más frecuente",
             icon_bg=COLORS["amber_soft"],
             icon_fg=COLORS["amber"],
@@ -660,7 +673,7 @@ class ReportFlowApp(ctk.CTk):
         parent: ctk.CTkFrame,
         *,
         col: int,
-        icon: str,
+        badge: str,
         title: str,
         icon_bg: tuple[str, str],
         icon_fg: tuple[str, str],
@@ -672,7 +685,7 @@ class ReportFlowApp(ctk.CTk):
             corner_radius=14,
             border_width=1,
             border_color=COLORS["border"],
-            height=90,
+            height=88,
         )
         card.grid(row=0, column=col, sticky="ew", padx=pad)
         card.grid_propagate(False)
@@ -682,8 +695,8 @@ class ReportFlowApp(ctk.CTk):
         icon_box.pack_propagate(False)
         ctk.CTkLabel(
             icon_box,
-            text=icon,
-            font=ctk.CTkFont(size=20),
+            text=badge,
+            font=ctk.CTkFont(size=12, weight="bold"),
             text_color=icon_fg,
         ).pack(expand=True)
 
@@ -730,13 +743,13 @@ class ReportFlowApp(ctk.CTk):
         table_card.grid_rowconfigure(1, weight=1)
 
         self._table_columns = [
-            ("activity_date", "Fecha", 0, 96),
-            ("title", "Título de actividad", 4, 240),
-            ("category_name", "Categoría", 2, 165),
-            ("project_name", "Proyecto", 2, 155),
-            ("indicator", "Indicador", 2, 130),
-            (None, "Evidencia", 0, 98),
-            (None, "Acciones", 0, 126),
+            ("activity_date", "Fecha", 0, 94),
+            ("title", "Título de actividad", 4, 220),
+            ("category_name", "Categoría", 2, 155),
+            ("project_name", "Proyecto", 2, 140),
+            ("indicator", "Indicador", 2, 125),
+            (None, "Evidencia", 0, 94),
+            (None, "Acciones", 0, 162),
         ]
 
         header_bar = ctk.CTkFrame(
@@ -899,22 +912,25 @@ class ReportFlowApp(ctk.CTk):
         if self._selected_project_id is not None:
             proj = next((p for p in self._projects if int(p["id"]) == self._selected_project_id), None)
             if proj:
-                self.context_badge.configure(text=f"CARPETA: {proj['folder_name'].upper()}  ›  PROYECTO")
-                self.view_title_label.configure(text=proj["name"])
-                self.view_subtitle_label.configure(
-                    text=proj.get("description") or "Actividades registradas en este proyecto"
+                short_name = (proj.get("slug") or "").strip() or truncate_text(proj["name"], 28)
+                self.context_badge.configure(
+                    text=f"CARPETA: {truncate_text(proj['folder_name'].upper(), 22)}  ›  PROYECTO"
                 )
-                self.quick_edit_ctx_btn.configure(text="✎ Editar proyecto", width=116)
+                self.view_title_label.configure(text=short_name)
+                self.view_subtitle_label.configure(text=truncate_text(proj["name"], 68))
+                self.quick_edit_ctx_btn.configure(text="Editar proyecto", width=112)
                 self.quick_edit_ctx_btn.pack(side="left", padx=(8, 0))
         elif self._selected_folder_id is not None:
             folder = next((f for f in self._folders if int(f["id"]) == self._selected_folder_id), None)
             if folder:
                 self.context_badge.configure(text="CARPETA SELECCIONADA")
-                self.view_title_label.configure(text=folder["name"])
+                self.view_title_label.configure(text=truncate_text(folder["name"], 34))
                 self.view_subtitle_label.configure(
-                    text=folder.get("description") or "Actividades de todos los proyectos en esta carpeta"
+                    text=truncate_text(
+                        folder.get("description") or "Actividades de todos los proyectos en esta carpeta", 68
+                    )
                 )
-                self.quick_edit_ctx_btn.configure(text="✎ Editar carpeta", width=112)
+                self.quick_edit_ctx_btn.configure(text="Editar carpeta", width=108)
                 self.quick_edit_ctx_btn.pack(side="left", padx=(8, 0))
         else:
             self.context_badge.configure(text="VISTA GLOBAL")
@@ -1126,17 +1142,17 @@ class ReportFlowApp(ctk.CTk):
                     anchor="w",
                 ).grid(row=0, column=5, sticky="ew", padx=12, pady=8)
 
-            # 6. Acciones compactas y nítidas
+            # 6. Acciones limpias y bien legibles
             act_box = ctk.CTkFrame(row, fg_color="transparent")
             act_box.grid(row=0, column=6, sticky="e", padx=(4, 8), pady=6)
 
             ctk.CTkButton(
                 act_box,
-                text="✎",
-                width=34,
+                text="Editar",
+                width=54,
                 height=28,
                 corner_radius=7,
-                font=ctk.CTkFont(size=13),
+                font=ctk.CTkFont(size=11, weight="bold"),
                 fg_color=COLORS["bg_hover"],
                 hover_color=COLORS["bg_active"],
                 text_color=COLORS["text_primary"],
@@ -1145,12 +1161,12 @@ class ReportFlowApp(ctk.CTk):
 
             ctk.CTkButton(
                 act_box,
-                text="⧉",
-                width=34,
+                text="Copiar",
+                width=54,
                 height=28,
                 corner_radius=7,
-                font=ctk.CTkFont(size=13),
-                fg_color=COLORS["bg_hover"],
+                font=ctk.CTkFont(size=11, weight="bold"),
+                fg_color=COLORS["sky_soft"],
                 hover_color=COLORS["bg_active"],
                 text_color=COLORS["sky"],
                 command=lambda _a=act: self._open_duplicate_activity(_a),
@@ -1159,7 +1175,7 @@ class ReportFlowApp(ctk.CTk):
             ctk.CTkButton(
                 act_box,
                 text="✕",
-                width=32,
+                width=30,
                 height=28,
                 corner_radius=7,
                 font=ctk.CTkFont(size=12, weight="bold"),
@@ -1717,7 +1733,7 @@ class ReportFlowApp(ctk.CTk):
                 owner = target_parent if target_parent.winfo_exists() else self
                 messagebox.showwarning(
                     "Sin conexión",
-                    "No se pudo conectar con GitHub para verificar actualizaciones.\n"
+                    "No se pudo conectar con el servidor de actualizaciones.\n"
                     "Comprueba tu conexión a internet e inténtalo de nuevo.",
                     parent=owner,
                 )

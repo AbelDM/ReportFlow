@@ -127,7 +127,7 @@ class Sidebar(ctk.CTkFrame):
 
         self.all_btn = ctk.CTkButton(
             nav,
-            text="📋  Todas las actividades",
+            text="Todas las actividades",
             anchor="w",
             height=38,
             corner_radius=10,
@@ -209,7 +209,7 @@ class Sidebar(ctk.CTkFrame):
 
         self.cloud_btn = ctk.CTkButton(
             actions_frame,
-            text="☁  Cuenta y Sync (Móvil)",
+            text="Cuenta y Sincronización",
             anchor="w",
             height=34,
             corner_radius=8,
@@ -219,21 +219,21 @@ class Sidebar(ctk.CTkFrame):
             text_color=COLORS["sky"],
             command=on_open_cloud_account,
         )
-        self.cloud_btn.pack(fill="x", pady=(0, 4))
+        self.cloud_btn.pack(fill="x", pady=(0, 6))
 
         specs = [
-            ("🏷  Categorías", on_manage_categories),
-            ("🔔  Recordatorios diarios", on_open_reminders),
-            ("⚙  Configuración / Respaldo", on_open_settings),
-            ("📖  Guía de uso", on_open_guide),
-            ("👤  Autor del programa", on_open_author),
+            ("Categorías", on_manage_categories),
+            ("Recordatorios diarios", on_open_reminders),
+            ("Configuración y Respaldo", on_open_settings),
+            ("Guía de uso", on_open_guide),
+            ("Autor del programa", on_open_author),
         ]
         for label, cmd in specs:
             ctk.CTkButton(
                 actions_frame,
                 text=label,
                 anchor="w",
-                height=29,
+                height=30,
                 corner_radius=8,
                 font=ctk.CTkFont(size=12),
                 fg_color="transparent",
@@ -244,9 +244,9 @@ class Sidebar(ctk.CTkFrame):
 
     def set_cloud_status(self, email: str) -> None:
         if email:
-            self.cloud_btn.configure(text=f"☁  {truncate_text(email, 22)}")
+            self.cloud_btn.configure(text=f"●  {truncate_text(email, 24)}")
         else:
-            self.cloud_btn.configure(text="☁  Iniciar sesión (Sync)")
+            self.cloud_btn.configure(text="Iniciar sesión (Sync)")
 
     def _build_footer(self, initial_theme: str) -> None:
         ctk.CTkFrame(self, height=1, fg_color=COLORS["border"]).pack(fill="x", padx=14, pady=(4, 8))
@@ -311,7 +311,7 @@ class Sidebar(ctk.CTkFrame):
         """Renderiza el árbol de carpetas y proyectos con controles rápidos de edición."""
         all_active = active_folder_id is None and active_project_id is None
         self.all_btn.configure(
-            text=f"📋  Todas las actividades ({total_activities})",
+            text=f"Todas las actividades ({total_activities})",
             fg_color=COLORS["bg_active"] if all_active else "transparent",
         )
 
@@ -368,7 +368,7 @@ class Sidebar(ctk.CTkFrame):
                 ),
             ).pack(side="left", padx=(2, 0))
 
-            folder_label = f"📁 {truncate_text(folder['name'], 14)} ({folder['activity_count']})"
+            folder_label = f"{truncate_text(folder['name'], 16)} ({folder['activity_count']})"
             ctk.CTkButton(
                 row,
                 text=folder_label,
@@ -434,9 +434,10 @@ class Sidebar(ctk.CTkFrame):
                     )
                     prow.pack(fill="x", padx=(18, 2), pady=1)
 
+                    short_proj = (proj.get("slug") or "").strip() or proj["name"]
                     ctk.CTkButton(
                         prow,
-                        text=f"↳ {truncate_text(proj['name'], 15)} ({proj['activity_count']})",
+                        text=f"↳ {truncate_text(short_proj, 17)} ({proj['activity_count']})",
                         anchor="w",
                         height=28,
                         corner_radius=6,

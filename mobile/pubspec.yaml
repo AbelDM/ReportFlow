@@ -1,7 +1,7 @@
 name: reportflow_mobile
 description: ReportFlow Mobile - Actividades e Informes sincronizados por usuario con ReportFlow Desktop.
 publish_to: 'none'
-version: 1.5.0+3
+version: 1.5.1+4
 
 environment:
   sdk: '>=3.4.0 <4.0.0'
